@@ -6,8 +6,10 @@ import {
   ScrollView,
   TouchableOpacity,
   StyleSheet,
-  SafeAreaView,
 } from 'react-native';
+// safe-area-context, not react-native: the latter's SafeAreaView is an
+// iOS-only no-op, so Android and web would render under the status bar.
+import { SafeAreaView } from 'react-native-safe-area-context';
 
 interface HowToPlayModalProps {
   visible: boolean;

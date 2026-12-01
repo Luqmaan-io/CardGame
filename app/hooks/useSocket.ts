@@ -120,6 +120,13 @@ export function useSocket() {
     );
 
     newSocket.on(
+      'game:skipped',
+      ({ playerName }: { playerId: string; playerName: string }) => {
+        setPendingTimeoutNotification(`${playerName} missed a turn`);
+      }
+    );
+
+    newSocket.on(
       'game:on-cards-declared',
       ({ playerName }: { playerId: string; playerName: string }) => {
         setPendingTimeoutNotification(`${playerName} is on cards!`);
@@ -158,6 +165,12 @@ export function useSocket() {
     s?.emit('game:draw', { roomId });
   }
 
+  // Accept a pending 8 skip — miss this go without drawing
+  function takeSkip() {
+    const { socket: s, roomId } = useGameStore.getState();
+    s?.emit('game:take-skip', { roomId });
+  }
+
   function createRoom(maxPlayers: 2 | 3 | 4 = 4, userId?: string, colourHex?: string, avatarId?: string, turnDuration: number = 30) {
     const { socket: s, playerName } = useGameStore.getState();
     s?.emit('room:create', { maxPlayers, name: playerName, userId, colourHex, avatarId, turnDuration });
@@ -191,6 +204,7 @@ export function useSocket() {
   return {
     playCards,
     drawCard,
+    takeSkip,
     createRoom,
     joinRoom,
     startGame,

@@ -58,6 +58,7 @@ A player may play **multiple cards in a single turn** forming a continuous ascen
  
 **Rules:**
 - Each card in the combo must connect to the previous by **matching rank** (to change suit) or **matching suit** (to change rank by ±1 in the run direction)
+- **King/Ace wrap:** the rank run is circular at the top — a same-suit King and Ace count as adjacent in both directions. `Q♠ → K♠ → A♠` and `A♥ → K♥` are both valid. The wrap still requires a matching suit (`A♥ → K♠` is invalid) and does not make any other pair adjacent (`K♠ → 2♠` is invalid).
 - The run direction can change freely within a combo. Each consecutive same-suit card must be exactly ±1 in rank from the previous card, but can go up or down at any point. Direction changes become possible through suit changes — by matching rank you switch suits, and the new suit can continue in either direction. Example: 5♥ → 6♥ → 6♣ → 5♣ is valid — ascending in hearts, switching to clubs via the matching 6, then descending in clubs.
 - Suits may change mid-run by matching rank: `4♦ → 4♠ → 5♠ → 6♠` is valid
 - There is no maximum combo length
@@ -89,9 +90,11 @@ When multiple different power cards are played in the same combo, only the final
  
 ### 8 — Miss a Turn
 - **Effect:** The next player in rotation misses their go.
-- **Multiple 8s same turn:** If a player plays two 8s in one turn, the **next two** players both miss.
-- **Stacking between players:** Does NOT chain between players. If Player B plays an 8 in response to Player A's 8, the penalty **resets** — Player C misses (not Player C and D). The responding player's 8 is treated as a fresh skip of the following player only.
+- **How the skip resolves:** Play still passes to the next player, who is now **under the skip**. While under a skip their *only* legal play is an 8. If they do not play one, they **miss their go**: no card is drawn, and play passes on.
+- **Multiple 8s same turn:** If a player plays two 8s in one turn, the **next two** players both miss. The skips resolve one player at a time — each of those players gets the chance to counter before missing.
+- **Stacking between players:** Does NOT chain between players. If Player B plays an 8 in response to Player A's 8, the penalty **resets** to a single skip — Player C misses (not Player C and D). The responding player's 8 is treated as a fresh skip of the following player only.
 - **Counter:** Another 8 — redirects the skip to the following player.
+- **Timeout while under a skip:** letting the turn timer expire forfeits the chance to counter. The player misses their go and takes a timeout strike, but draws no card.
  
 ### Jack of Spades / Jack of Clubs — Pick Up 7
 - **Effect:** Next player must draw 7 cards.
@@ -165,7 +168,7 @@ Only **1st place** counts as a win for stats purposes. All other placements are 
  
 ## Consecutive Draw Rule
 
-If a player draws a card on 5 consecutive turns without successfully playing any cards, their following turn is automatically skipped. Only voluntary draws count toward this — draws from 2-stack or black jack penalties do not count. The consecutive draw counter resets to zero whenever a player successfully plays one or more cards.
+If a player draws a card on 5 consecutive turns without successfully playing any cards, their following turn is automatically skipped. The penalty falls on the **drawing player themselves** — they are passed over when their next turn comes round; it is not a skip applied to the next player in rotation. Only voluntary draws count toward this — draws from 2-stack or black jack penalties, the solo-Queen penalty and timeout auto-draws do not count. The consecutive draw counter resets to zero whenever a player successfully plays one or more cards.
 
 ---
 
@@ -227,9 +230,12 @@ GameState {
   activeSuit: Suit | null       // set by Ace, cleared when matched
   pendingPickup: number         // cumulative 2-stack or black jack stack
   pendingPickupType: '2' | 'jack' | null
-  skipsRemaining: number        // set by 8 plays
+  skipsRemaining: number        // set by 8 plays; carried to the next player so
+                                // they may counter, consumed when they miss
   phase: 'play' | 'pickup' | 'cover' | 'declare-suit' | 'game-over'
   consecutiveDraws: Record<string, number>  // playerId -> consecutive voluntary draw count
+  missNextTurn: string[]        // playerIds who are passed over on their OWN
+                                // next turn (consecutive draw rule)
 }
  
 Player {
@@ -256,4 +262,6 @@ Card {
 - `checkWinCondition(player, gameState): boolean`
 - `reshuffleDeck(gameState): GameState`
 - `getValidPlays(player, gameState): Card[][]` — used by AI and to highlight valid cards in UI
+- `takeSkip(gameState): GameState` — current player accepts a pending 8 skip
+- `isUnderSkip(gameState): boolean` — true when the current player may only play an 8
  

@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { View, Text, TouchableOpacity } from 'react-native';
 import { useRouter } from 'expo-router';
 import { supabase } from '../lib/supabase';
+import { firstRelated } from '../lib/supabaseRelations';
 import Avatar from './Avatar';
 import { THEME } from '../utils/theme';
 import { SERVER_URL } from '../config';
@@ -97,14 +98,14 @@ export default function HomeActivity({ userId, isGuest }: HomeActivityProps) {
 
       if (!stats) return;
 
-      const activity: ActivityItem[] = stats.map((s: {
-        id: string;
-        games_won: number;
-        current_streak: number;
-        updated_at: string;
-        profiles: { username: string; avatar_id: string; colour_hex: string } | null;
-      }) => {
-        const profile = s.profiles;
+      const activity: ActivityItem[] = stats.map((s) => {
+        // Supabase types an embedded relation as an array even when the
+        // foreign key makes it to-one, so accept either shape.
+        const profile = firstRelated<{
+          username: string;
+          avatar_id: string;
+          colour_hex: string;
+        }>(s.profiles);
         const hoursAgo = Math.floor((Date.now() - new Date(s.updated_at).getTime()) / 3600000);
         const timeAgo = hoursAgo < 1 ? 'just now' : hoursAgo < 24 ? `${hoursAgo}h ago` : `${Math.floor(hoursAgo / 24)}d ago`;
 

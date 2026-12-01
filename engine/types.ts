@@ -37,6 +37,9 @@ export interface GameState {
   currentPlayerHasActed: boolean; // true after the current player has played or drawn this turn
   placements: { playerId: string; place: number }[];
   consecutiveDraws: Record<string, number>; // playerId -> consecutive voluntary draw count
+  // Player IDs who must miss their own next turn (consecutive draw rule).
+  // Distinct from skipsRemaining, which applies to whoever is next in rotation.
+  missNextTurn: string[];
 }
 
 export const POWER_CARDS: Rank[] = ['A', '2', '8', 'J', 'Q', 'K'];

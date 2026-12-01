@@ -4,10 +4,12 @@ import {
   Text,
   TouchableOpacity,
   StyleSheet,
-  SafeAreaView,
+  Platform,
   useWindowDimensions,
 } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
+// SafeAreaView must come from safe-area-context: the react-native one is a
+// no-op on Android and web, so the status bar/notch would overlap content.
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useRouter, useLocalSearchParams } from 'expo-router';
 import { useSocket } from '../hooks/useSocket';
 import { useLocalGame } from '../hooks/useLocalGame';
@@ -1199,31 +1201,24 @@ export default function GameScreen() {
     : (roomInfo?.turnDuration ?? 30);
 
   function handleLeaveGame() {
-    console.log('=== LEAVE GAME TRIGGERED ===');
     try {
-      console.log('Step 1 — cleaning up timers');
       closeOnCardsWindow();
       cancelAutoDraw();
 
-      console.log('Step 2 — emitting room leave', { isLocalMode, roomId, myPlayerId });
       if (!isLocalMode) {
         const { socket: s, roomId: rId, myPlayerId: pid } = useGameStore.getState();
         s?.emit('room:leave', { roomId: rId, playerId: pid });
       }
 
-      console.log('Step 3 — resetting store');
       useGameStore.getState().reset();
-
-      console.log('Step 4 — navigating home', { routerAvailable: !!router });
-      router.push('/');
-      console.log('Step 5 — navigation called');
+      router.replace('/');
     } catch (err) {
-      console.error('=== LEAVE GAME ERROR ===', err);
-      // Web fallback
-      if (typeof window !== 'undefined') {
+      console.error('[game] leave failed:', err);
+      // Last resort so the player is never stranded on the table
+      if (Platform.OS === 'web' && typeof window !== 'undefined') {
         window.location.href = '/';
       } else {
-        router.push('/');
+        router.replace('/');
       }
     }
   }
@@ -1239,8 +1234,9 @@ export default function GameScreen() {
       ]);
       setTimeout(() => setFloatingReactions((prev) => prev.filter((r) => r.id !== id)), 2500);
     } else {
-      const { socket: s, roomId: rId } = useGameStore.getState();
-      s?.emit('game:reaction', { roomId: rId, playerId: myPlayerId, reactionId });
+      // Room and sender are resolved server-side from the socket
+      const { socket: s } = useGameStore.getState();
+      s?.emit('game:reaction', { reactionId });
     }
   }
   const showPreAction =

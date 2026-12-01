@@ -1,4 +1,13 @@
-import { applyPlay, advanceTurn, getNextPlayerIndex, checkWinCondition, drawCard } from '../state';
+import {
+  applyPlay,
+  advanceTurn,
+  getNextPlayerIndex,
+  checkWinCondition,
+  drawCard,
+  takeSkip,
+  isUnderSkip,
+} from '../state';
+import { isValidPlay } from '../validation';
 import { Card, GameState, Player } from '../types';
 
 function makePlayer(id: string, hand: Card[], isHuman = false): Player {
@@ -25,6 +34,7 @@ function makeState(overrides: Partial<GameState> = {}): GameState {
     currentPlayerHasActed: false,
     placements: [],
     consecutiveDraws: {},
+    missNextTurn: [],
     ...overrides,
   };
 }
@@ -59,15 +69,16 @@ describe('getNextPlayerIndex', () => {
     expect(getNextPlayerIndex(state)).toBe(3);
   });
 
-  it('skips players when skipsRemaining > 0', () => {
+  it('does NOT jump over players when skipsRemaining > 0', () => {
     const state = makeState({
       players: ['p1', 'p2', 'p3', 'p4'].map((id) => makePlayer(id, [])),
       currentPlayerIndex: 0,
       direction: 'clockwise',
       skipsRemaining: 1,
     });
-    // p1 → skip p2 → land on p3
-    expect(getNextPlayerIndex(state)).toBe(2);
+    // The skip is carried to p2 so they get the chance to counter with an 8
+    // (GAME_RULES "8 — Miss a Turn": "Counter: Another 8").
+    expect(getNextPlayerIndex(state)).toBe(1);
   });
 
   // Edge Case 11: King in 2-player — other player goes next
@@ -276,11 +287,59 @@ describe('applyPlay — 8 skip behaviour', () => {
       { rank: '8', suit: 'diamonds' },
       { rank: '8', suit: 'clubs' },
     ];
-    // applyPlay stays on current player; advanceTurn applies skips
+    // applyPlay stays on current player; advanceTurn passes the skip along
     const intermediate = applyPlay(combo, null, state);
-    const result = advanceTurn(intermediate);
-    // p1→skip p2→skip p3→land p4
-    expect(result.currentPlayerIndex).toBe(3); // p4 (index 3)
+    expect(intermediate.skipsRemaining).toBe(2);
+
+    // Turn goes to p2 carrying both skips — p2 may counter with an 8
+    const atP2 = advanceTurn(intermediate);
+    expect(atP2.currentPlayerIndex).toBe(1);
+    expect(atP2.skipsRemaining).toBe(2);
+
+    // p2 holds no 8, so they accept the skip; one skip is consumed and the
+    // remaining one carries to p3, who misses in turn.
+    const atP3 = takeSkip(atP2);
+    expect(atP3.currentPlayerIndex).toBe(2);
+    expect(atP3.skipsRemaining).toBe(1);
+
+    const atP4 = takeSkip(atP3);
+    expect(atP4.currentPlayerIndex).toBe(3); // p4 finally plays
+    expect(atP4.skipsRemaining).toBe(0);
+  });
+
+  it('a player under a skip may only play an 8', () => {
+    const state = makeState({
+      discard: [{ rank: '8', suit: 'hearts' }],
+      skipsRemaining: 1,
+      currentPlayerIndex: 1,
+      players: [
+        makePlayer('p1', []),
+        makePlayer('p2', [{ rank: '8', suit: 'clubs' }, { rank: '3', suit: 'hearts' }]),
+        makePlayer('p3', [{ rank: '3', suit: 'clubs' }]),
+      ],
+    });
+    expect(isUnderSkip(state)).toBe(true);
+    // 3♥ would normally match the hearts suit, but not while skipped
+    expect(isValidPlay({ rank: '3', suit: 'hearts' }, state)).toBe(false);
+    expect(isValidPlay({ rank: '8', suit: 'clubs' }, state)).toBe(true);
+  });
+
+  it('takeSkip draws no card and leaves the consecutive-draw counter alone', () => {
+    const state = makeState({
+      skipsRemaining: 1,
+      currentPlayerIndex: 1,
+      consecutiveDraws: { p2: 2 },
+      players: [
+        makePlayer('p1', []),
+        makePlayer('p2', [{ rank: '3', suit: 'hearts' }]),
+        makePlayer('p3', []),
+      ],
+    });
+    const result = takeSkip(state);
+    const p2 = result.players.find((p) => p.id === 'p2')!;
+    expect(p2.hand).toHaveLength(1);              // nothing drawn
+    expect(result.consecutiveDraws['p2']).toBe(2); // untouched
+    expect(result.currentPlayerIndex).toBe(2);
   });
 
   // Edge Case 9: Player B plays 8 in response to Player A's 8 — only Player C misses
@@ -299,9 +358,18 @@ describe('applyPlay — 8 skip behaviour', () => {
     });
     // applyPlay resets skipsRemaining to 0, applies 8 effect (+1), stays on p2
     const intermediate = applyPlay([{ rank: '8', suit: 'clubs' }], null, state);
-    const result = advanceTurn(intermediate);
-    // p2 plays 8 → skipsRemaining=1 → only p3 misses → p4's turn
-    expect(result.currentPlayerIndex).toBe(3); // p4
+    // Reset, not accumulated — the stack does not chain between players
+    expect(intermediate.skipsRemaining).toBe(1);
+
+    // Turn passes to p3 carrying exactly one skip
+    const atP3 = advanceTurn(intermediate);
+    expect(atP3.currentPlayerIndex).toBe(2);
+    expect(atP3.skipsRemaining).toBe(1);
+
+    // p3 cannot counter, so only p3 misses and p4 plays normally
+    const atP4 = takeSkip(atP3);
+    expect(atP4.currentPlayerIndex).toBe(3); // p4
+    expect(atP4.skipsRemaining).toBe(0);
   });
 });
 
@@ -378,17 +446,42 @@ describe('consecutiveDraws — voluntary draw counter', () => {
     });
     state = drawCard(1, state, true);
     expect(state.consecutiveDraws['p1']).toBe(4);
-    expect(state.skipsRemaining).toBe(0);
+    expect(state.missNextTurn).toEqual([]);
   });
 
-  it('5th consecutive voluntary draw — skip applied, counter resets', () => {
+  it('5th consecutive voluntary draw — drawer owes their own missed turn', () => {
     let state = makeState({
       consecutiveDraws: { p1: 4 },
       deck: [c('9', 'spades')],
     });
     state = drawCard(1, state, true);
     expect(state.consecutiveDraws['p1']).toBe(0);
-    expect(state.skipsRemaining).toBe(1);
+    // The penalty lands on p1 themselves, NOT on whoever is next in rotation
+    expect(state.missNextTurn).toEqual(['p1']);
+    expect(state.skipsRemaining).toBe(0);
+  });
+
+  it('the drawer themselves is passed over on their next turn', () => {
+    // 2-player game: p1 draws for the 5th time, so p1's own next turn is lost
+    // and play returns to p2.
+    let state = makeState({
+      consecutiveDraws: { p1: 4 },
+      deck: [c('9', 'spades'), c('10', 'spades')],
+      players: [makePlayer('p1', []), makePlayer('p2', [])],
+      currentPlayerIndex: 0,
+    });
+    state = drawCard(1, state, true);
+    expect(state.missNextTurn).toEqual(['p1']);
+
+    // p2's turn
+    state = advanceTurn(state);
+    expect(state.players[state.currentPlayerIndex]!.id).toBe('p2');
+
+    // p2 ends their turn — it would normally be p1, but p1 is passed over,
+    // so it comes back round to p2 and the debt is cleared.
+    state = advanceTurn(state);
+    expect(state.players[state.currentPlayerIndex]!.id).toBe('p2');
+    expect(state.missNextTurn).toEqual([]);
   });
 
   it('penalty draw does not increment consecutive draw counter', () => {

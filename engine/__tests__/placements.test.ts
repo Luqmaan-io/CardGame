@@ -34,6 +34,7 @@ function makeState(overrides: Partial<GameState> = {}): GameState {
     currentPlayerHasActed: false,
     placements: [],
     consecutiveDraws: {},
+    missNextTurn: [],
     ...overrides,
   };
 }
@@ -68,6 +69,92 @@ describe('checkPlayerFinished — first place in 3-player game', () => {
     expect(result.winnerId).toBe('p1');
     // Session score awarded
     expect(result.sessionScores['p1']).toBe(1);
+  });
+});
+
+describe('checkPlayerFinished — only 1st place scores', () => {
+  it('2nd place is awarded no session point', () => {
+    // p1 already won; p2 now empties their hand in a 3-player game
+    const state = makeState({
+      placements: [{ playerId: 'p1', place: 1 }],
+      players: [
+        makePlayer('p2', []),
+        makePlayer('p3', [{ rank: '4', suit: 'hearts' }]),
+        makePlayer('p4', [{ rank: '6', suit: 'hearts' }]),
+      ],
+      sessionScores: { p1: 1 },
+    });
+    const result = checkPlayerFinished('p2', state);
+
+    expect(result.placements[1]).toEqual({ playerId: 'p2', place: 2 });
+    // GAME_RULES "Scoring": 2nd, 3rd and 4th place score nothing
+    expect(result.sessionScores['p2']).toBeUndefined();
+    expect(result.sessionScores['p1']).toBe(1);
+  });
+
+  it('3rd place is awarded no session point either', () => {
+    const state = makeState({
+      placements: [
+        { playerId: 'p1', place: 1 },
+        { playerId: 'p2', place: 2 },
+      ],
+      players: [
+        makePlayer('p3', []),
+        makePlayer('p4', [{ rank: '6', suit: 'hearts' }]),
+        makePlayer('p5', [{ rank: '7', suit: 'hearts' }]),
+      ],
+      sessionScores: { p1: 1 },
+    });
+    const result = checkPlayerFinished('p3', state);
+    expect(result.sessionScores['p3']).toBeUndefined();
+  });
+});
+
+describe('checkPlayerFinished — turn passes in the current direction', () => {
+  it('anticlockwise: turn goes to the previous seat, not the next', () => {
+    // p2 (index 1) finishes while holding the turn, direction anticlockwise.
+    // Play should pass to p1 (index 0), not p3.
+    const state = makeState({
+      currentPlayerIndex: 1,
+      direction: 'anticlockwise',
+      players: [
+        makePlayer('p1', [{ rank: '3', suit: 'hearts' }]),
+        makePlayer('p2', []),
+        makePlayer('p3', [{ rank: '4', suit: 'hearts' }]),
+        makePlayer('p4', [{ rank: '6', suit: 'hearts' }]),
+      ],
+    });
+    const result = checkPlayerFinished('p2', state);
+    expect(result.players[result.currentPlayerIndex]!.id).toBe('p1');
+  });
+
+  it('clockwise: turn goes to the next seat', () => {
+    const state = makeState({
+      currentPlayerIndex: 1,
+      direction: 'clockwise',
+      players: [
+        makePlayer('p1', [{ rank: '3', suit: 'hearts' }]),
+        makePlayer('p2', []),
+        makePlayer('p3', [{ rank: '4', suit: 'hearts' }]),
+        makePlayer('p4', [{ rank: '6', suit: 'hearts' }]),
+      ],
+    });
+    const result = checkPlayerFinished('p2', state);
+    expect(result.players[result.currentPlayerIndex]!.id).toBe('p3');
+  });
+
+  it('wraps anticlockwise from seat 0 to the last seat', () => {
+    const state = makeState({
+      currentPlayerIndex: 0,
+      direction: 'anticlockwise',
+      players: [
+        makePlayer('p1', []),
+        makePlayer('p2', [{ rank: '3', suit: 'hearts' }]),
+        makePlayer('p3', [{ rank: '4', suit: 'hearts' }]),
+      ],
+    });
+    const result = checkPlayerFinished('p1', state);
+    expect(result.players[result.currentPlayerIndex]!.id).toBe('p3');
   });
 });
 

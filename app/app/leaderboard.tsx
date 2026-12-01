@@ -4,11 +4,13 @@ import {
   Text,
   TouchableOpacity,
   StyleSheet,
-  SafeAreaView,
   FlatList,
   RefreshControl,
   ActivityIndicator,
-} from 'react-native'
+} from 'react-native';
+// safe-area-context, not react-native: the latter's SafeAreaView is an
+// iOS-only no-op, so Android and web would render under the status bar.
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router'
 import { useAuth } from '../context/AuthContext'
 import Avatar from '../components/Avatar'

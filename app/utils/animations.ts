@@ -103,7 +103,7 @@ export function flashOpacity(
   cycleDuration: number,
   cycles: number
 ): Promise<void> {
-  const sequence = [];
+  const sequence: Animated.CompositeAnimation[] = [];
   for (let i = 0; i < cycles; i++) {
     sequence.push(
       Animated.timing(animValue, {

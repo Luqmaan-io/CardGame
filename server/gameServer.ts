@@ -2,7 +2,16 @@ import { Server, Socket } from 'socket.io';
 import { Suit, Card, GameState } from '../engine/types';
 import { createDeck, shuffleDeck, dealCards } from '../engine/deck';
 import { isValidCombo } from '../engine/validation';
-import { applyPlay, advanceTurn, drawCard, declareOnCards, applyTimeout } from '../engine/state';
+import {
+  applyPlay,
+  advanceTurn,
+  drawCard,
+  declareOnCards,
+  applyTimeout,
+  takeSkip,
+  isUnderSkip,
+  awardWin,
+} from '../engine/state';
 import { pickAIMove } from '../engine/ai';
 import {
   createRoom,
@@ -41,6 +50,13 @@ const MIN_PLAYERS = 2;
 
 const roomTimers = new Map<string, NodeJS.Timeout>();
 
+// Rooms with an AI turn already in flight. Without this, a single AI turn can
+// be driven twice — startTurnTimer() kicks off handleRankedAITurn() when the
+// incoming player is an AI, and handleRankedAITurn() also calls itself to chain
+// consecutive AI turns. Both would wake from their "thinking" delay holding the
+// same state and play a move.
+const aiTurnsInFlight = new Set<string>();
+
 function clearTurnTimer(roomId: string): void {
   const existing = roomTimers.get(roomId);
   if (existing) {
@@ -49,24 +65,43 @@ function clearTurnTimer(roomId: string): void {
   }
 }
 
+/**
+ * Restart the turn timer after a handler failed partway through.
+ * Handlers clear the timer before mutating state; if the mutation then throws,
+ * the room would be left with no timer at all and a stuck turn.
+ */
+async function restoreTurnTimer(roomId: string, io: Server): Promise<void> {
+  try {
+    const room = await getRoom(roomId);
+    if (!room || !room.state || room.state.phase === 'game-over') return;
+    if (roomTimers.has(roomId)) return;
+    await startTurnTimer(roomId, io);
+  } catch (err) {
+    console.error('[timer] failed to restore turn timer:', err);
+  }
+}
+
 async function startTurnTimer(roomId: string, io: Server): Promise<void> {
   clearTurnTimer(roomId);
   const room = await getRoom(roomId);
   if (!room) return;
-  const duration = room.turnDuration ?? 30;
-  if (duration === 0) return;  // no limit — don't start timer
+  // Nothing to time once the game is finished
+  if (!room.state || room.state.phase === 'game-over') return;
 
   // In ranked rooms, check if it's an AI's turn and handle immediately
-  if (room.isRanked && room.state) {
+  if (room.isRanked) {
     const currentPlayer = room.state.players[room.state.currentPlayerIndex];
     const roomPlayer = room.players.find((p) => p.playerId === currentPlayer?.id);
     if (roomPlayer?.isAI) {
-      handleRankedAITurn(roomId, io);
+      void handleRankedAITurn(roomId, io);
       return;
     }
   }
 
-  const timer = setTimeout(() => handleTimeout(roomId, io), duration * 1000);
+  const duration = room.turnDuration ?? 30;
+  if (duration === 0) return;  // no limit — don't start timer
+
+  const timer = setTimeout(() => void handleTimeout(roomId, io), duration * 1000);
   roomTimers.set(roomId, timer);
 }
 
@@ -97,9 +132,15 @@ async function handleTimeout(roomId: string, io: Server): Promise<void> {
   await updateRoom(updated);
   io.to(roomId).emit('game:state', { state: timedState });
 
-  if (timedState.phase !== 'game-over') {
-    startTurnTimer(roomId, io);
+  if (timedState.phase === 'game-over') {
+    clearTurnTimer(roomId);
+    io.to(roomId).emit('game:over', {
+      winnerId: timedState.winnerId,
+      placements: timedState.placements,
+    });
+    return;
   }
+  await startTurnTimer(roomId, io);
 }
 
 function withTimer(state: GameState): GameState {
@@ -144,6 +185,7 @@ function initGameState(room: Room): GameState {
     currentPlayerHasActed: false,
     placements: [],
     consecutiveDraws: {},
+    missNextTurn: [],
   };
 }
 
@@ -241,9 +283,35 @@ async function startMatchmakingGame(io: Server): Promise<void> {
     handleRankedAITurn(roomId, io);
   }, 3000);
 
-  if (matchmakingQueue.length >= MIN_PLAYERS) {
-    startMatchmakingGame(io);
+  // Anyone left over starts a fresh wait window rather than being thrown
+  // straight into an undersized game — GAME_RULES: "Players wait up to 60
+  // seconds for others to join." Without re-arming the timer here the
+  // leftovers would also sit in the queue with nothing scheduled to match them.
+  if (matchmakingQueue.length > 0) {
+    armMatchmakingTimer(io);
   }
+}
+
+/**
+ * Start the 60s queue window if one isn't already pending. When it fires, play
+ * with whoever is waiting (AI fills the rest), or release the queue if there
+ * aren't enough players.
+ */
+function armMatchmakingTimer(io: Server): void {
+  if (matchmakingTimer) return;
+  matchmakingTimer = setTimeout(() => {
+    matchmakingTimer = null;
+    if (matchmakingQueue.length >= MIN_PLAYERS) {
+      void startMatchmakingGame(io);
+    } else {
+      matchmakingQueue.forEach((entry) => {
+        io.to(entry.socketId).emit('queue:failed', {
+          reason: 'Not enough players found. Try again or play vs AI.',
+        });
+      });
+      matchmakingQueue.length = 0;
+    }
+  }, QUEUE_WAIT_MS);
 }
 
 async function handleRankedAITurn(roomId: string, io: Server): Promise<void> {
@@ -255,44 +323,72 @@ async function handleRankedAITurn(roomId: string, io: Server): Promise<void> {
   const roomPlayer = room.players.find((p) => p.playerId === currentPlayer.id);
   if (!roomPlayer?.isAI) return;
 
-  await new Promise((resolve) => setTimeout(resolve, 1500 + Math.random() * 1000));
+  // Only one AI turn may be in flight per room — see aiTurnsInFlight.
+  if (aiTurnsInFlight.has(roomId)) return;
+  aiTurnsInFlight.add(roomId);
 
-  const freshRoom = await getRoom(roomId);
-  if (!freshRoom || !freshRoom.state) return;
-  const fresh = freshRoom.state;
-  const freshPlayer = fresh.players[fresh.currentPlayerIndex];
-  if (!freshPlayer || freshPlayer.id !== currentPlayer.id) return;
+  try {
+    await new Promise((resolve) => setTimeout(resolve, 1500 + Math.random() * 1000));
 
-  const move = pickAIMove(fresh);
-  let newState: GameState;
-  if (move === 'draw') {
-    const drawCount = fresh.pendingPickup > 0 ? fresh.pendingPickup : 1;
-    const isVoluntary = drawCount === 1 && fresh.pendingPickup === 0;
-    const drawnState = drawCard(drawCount, fresh, isVoluntary);
-    newState = advanceTurn(drawnState);
-  } else {
-    const declaredSuit = move.some((c) => c.rank === 'A')
-      ? getBestSuit(freshPlayer.hand)
-      : null;
-    const playedState = applyPlay(move, declaredSuit, fresh);
-    if (playedState.currentPlayerHasActed && playedState.phase !== 'game-over') {
-      newState = advanceTurn(playedState);
+    const freshRoom = await getRoom(roomId);
+    if (!freshRoom || !freshRoom.state) return;
+    const fresh = freshRoom.state;
+    if (fresh.phase === 'game-over') return;
+    const freshPlayer = fresh.players[fresh.currentPlayerIndex];
+    if (!freshPlayer || freshPlayer.id !== currentPlayer.id) return;
+
+    const move = pickAIMove(fresh);
+    let newState: GameState;
+    if (move === 'draw') {
+      if (isUnderSkip(fresh)) {
+        // Skipped with no 8 to counter — miss the go rather than draw
+        newState = takeSkip(fresh);
+      } else {
+        const drawCount = fresh.pendingPickup > 0 ? fresh.pendingPickup : 1;
+        const isVoluntary = drawCount === 1 && fresh.pendingPickup === 0;
+        const drawnState = drawCard(drawCount, fresh, isVoluntary);
+        newState = advanceTurn(drawnState);
+      }
     } else {
-      newState = playedState;
+      const declaredSuit = move.some((c) => c.rank === 'A')
+        ? getBestSuit(freshPlayer.hand)
+        : null;
+      const playedState = applyPlay(move, declaredSuit, fresh);
+      if (playedState.currentPlayerHasActed && playedState.phase !== 'game-over') {
+        newState = advanceTurn(playedState);
+      } else {
+        newState = playedState;
+      }
     }
+
+    newState = newState.phase === 'game-over' ? newState : withTimer(newState);
+    const updated: Room = { ...freshRoom, state: newState, status: newState.phase === 'game-over' ? 'finished' : 'playing' };
+    await updateRoom(updated);
+    io.to(roomId).emit('game:state', { state: newState });
+
+    if (newState.phase === 'game-over') {
+      clearTurnTimer(roomId);
+      return;
+    }
+
+    clearTurnTimer(roomId);
+    await startTurnTimer(roomId, io);
+  } catch (err) {
+    console.error('[ai] turn failed:', err);
+  } finally {
+    aiTurnsInFlight.delete(roomId);
   }
 
-  newState = newState.phase === 'game-over' ? newState : withTimer(newState);
-  const updated: Room = { ...freshRoom, state: newState, status: newState.phase === 'game-over' ? 'finished' : 'playing' };
-  await updateRoom(updated);
-  io.to(roomId).emit('game:state', { state: newState });
-
-  if (newState.phase === 'game-over') return;
-
-  clearTurnTimer(roomId);
-  startTurnTimer(roomId, io);
-  // If next player is also AI, handle their turn
-  handleRankedAITurn(roomId, io);
+  // Chain into the next AI turn, if any. Outside the in-flight guard so the
+  // slot is already released; startTurnTimer() no longer double-drives this
+  // because it returns early while a turn is in flight.
+  const after = await getRoom(roomId);
+  if (!after || !after.state || after.state.phase === 'game-over') return;
+  const nextPlayer = after.state.players[after.state.currentPlayerIndex];
+  const nextRoomPlayer = after.players.find((p) => p.playerId === nextPlayer?.id);
+  if (nextRoomPlayer?.isAI) {
+    void handleRankedAITurn(roomId, io);
+  }
 }
 
 function getBestSuit(hand: Card[]): Suit {
@@ -348,6 +444,22 @@ export function registerGameHandlers(io: Server, socket: Socket): void {
         socket.emit('game:error', { message: 'Room not found' });
         return;
       }
+      // Only the host (first player to join) may start, and only from the
+      // waiting room. Without these checks any connected socket could start —
+      // or restart, re-dealing every hand — a game it is not even part of.
+      const requester = room.players.find((p) => p.socketId === socket.id);
+      if (!requester) {
+        socket.emit('game:error', { message: 'You are not in this room' });
+        return;
+      }
+      if (room.players[0]?.socketId !== socket.id) {
+        socket.emit('game:error', { message: 'Only the host can start the game' });
+        return;
+      }
+      if (room.status !== 'waiting') {
+        socket.emit('game:error', { message: 'Game has already started' });
+        return;
+      }
       if (room.players.length < 2) {
         socket.emit('game:error', { message: 'Need at least 2 players to start' });
         return;
@@ -357,7 +469,7 @@ export function registerGameHandlers(io: Server, socket: Socket): void {
       const updated: Room = { ...room, state: timedState, status: 'playing' };
       await updateRoom(updated);
       io.to(data.roomId).emit('game:state', { state: timedState });
-      startTurnTimer(data.roomId, io);
+      await startTurnTimer(data.roomId, io);
     } catch (err) {
       socket.emit('game:error', { message: (err as Error).message });
     }
@@ -379,6 +491,19 @@ export function registerGameHandlers(io: Server, socket: Socket): void {
         return;
       }
 
+      // One action per turn. This is what stops a player playing the cards they
+      // just picked up — GAME_RULES: "Drawing due to a 2-stack penalty ends the
+      // player's turn. They may NOT play cards from what they just drew."
+      if (room.state.currentPlayerHasActed) {
+        socket.emit('game:error', { message: 'You have already acted this turn' });
+        return;
+      }
+
+      if (!Array.isArray(data.cards) || data.cards.length === 0) {
+        socket.emit('game:error', { message: 'No cards played' });
+        return;
+      }
+
       if (!isValidCombo(data.cards, room.state)) {
         socket.emit('game:error', { message: 'Invalid move' });
         return;
@@ -394,12 +519,52 @@ export function registerGameHandlers(io: Server, socket: Socket): void {
         return;
       }
 
-      const updated: Room = { ...room, state: playedState };
+      // Stamp the timer so the client's countdown matches the server's. The
+      // player still holds the turn (they must end it or declare), and the
+      // server has just armed a fresh window for that.
+      const timedState = withTimer(playedState);
+      const updated: Room = { ...room, state: timedState };
       await updateRoom(updated);
-      io.to(data.roomId).emit('game:state', { state: playedState });
-      startTurnTimer(data.roomId, io);
+      io.to(data.roomId).emit('game:state', { state: timedState });
+      await startTurnTimer(data.roomId, io);
     } catch (err) {
       socket.emit('game:error', { message: (err as Error).message });
+      await restoreTurnTimer(data.roomId, io);
+    }
+  });
+
+  // game:take-skip — current player accepts a pending 8 skip (misses their go)
+  socket.on('game:take-skip', async (data: { roomId: string }) => {
+    try {
+      const room = await getRoom(data.roomId);
+      if (!room || !room.state) {
+        socket.emit('game:error', { message: 'No active game in room' });
+        return;
+      }
+
+      const currentPlayer = room.state.players[room.state.currentPlayerIndex];
+      const roomPlayer = room.players.find((p) => p.socketId === socket.id);
+      if (!roomPlayer || currentPlayer?.id !== roomPlayer.playerId) {
+        socket.emit('game:error', { message: 'Not your turn' });
+        return;
+      }
+      if (!isUnderSkip(room.state)) {
+        socket.emit('game:error', { message: 'You are not under a skip' });
+        return;
+      }
+
+      clearTurnTimer(data.roomId);
+      const skippedState = withTimer(takeSkip(room.state));
+      await updateRoom({ ...room, state: skippedState });
+      io.to(data.roomId).emit('game:state', { state: skippedState });
+      io.to(data.roomId).emit('game:skipped', {
+        playerId: roomPlayer.playerId,
+        playerName: getPlayerName(roomPlayer.playerId, room),
+      });
+      await startTurnTimer(data.roomId, io);
+    } catch (err) {
+      socket.emit('game:error', { message: (err as Error).message });
+      await restoreTurnTimer(data.roomId, io);
     }
   });
 
@@ -419,17 +584,29 @@ export function registerGameHandlers(io: Server, socket: Socket): void {
         return;
       }
 
+      // A skipped player misses their go; they must not draw instead.
+      if (isUnderSkip(room.state)) {
+        socket.emit('game:error', { message: 'You are skipped — play an 8 or miss your turn' });
+        return;
+      }
+
       clearTurnTimer(data.roomId);
       const drawCount = room.state.pendingPickup > 0 ? room.state.pendingPickup : 1;
       const isVoluntary = drawCount === 1 && room.state.pendingPickup === 0;
       const drawnState = drawCard(drawCount, room.state, isVoluntary);
+      // The turn is not advanced here — the client ends it (which also lets the
+      // draw animation play out). drawCard sets currentPlayerHasActed, and
+      // game:play rejects an already-acted turn, so the player cannot play the
+      // cards they just drew.
+      const nextState = withTimer(drawnState);
 
-      const updated: Room = { ...room, state: drawnState };
+      const updated: Room = { ...room, state: nextState };
       await updateRoom(updated);
-      io.to(data.roomId).emit('game:state', { state: drawnState });
-      startTurnTimer(data.roomId, io);
+      io.to(data.roomId).emit('game:state', { state: nextState });
+      await startTurnTimer(data.roomId, io);
     } catch (err) {
       socket.emit('game:error', { message: (err as Error).message });
+      await restoreTurnTimer(data.roomId, io);
     }
   });
 
@@ -460,9 +637,10 @@ export function registerGameHandlers(io: Server, socket: Socket): void {
       const updated: Room = { ...room, state: timedState };
       await updateRoom(updated);
       io.to(data.roomId).emit('game:state', { state: timedState });
-      startTurnTimer(data.roomId, io);
+      await startTurnTimer(data.roomId, io);
     } catch (err) {
       socket.emit('game:error', { message: (err as Error).message });
+      await restoreTurnTimer(data.roomId, io);
     }
   });
 
@@ -495,9 +673,10 @@ export function registerGameHandlers(io: Server, socket: Socket): void {
       const updated: Room = { ...room, state: suitState };
       await updateRoom(updated);
       io.to(data.roomId).emit('game:state', { state: suitState });
-      startTurnTimer(data.roomId, io);
+      await startTurnTimer(data.roomId, io);
     } catch (err) {
       socket.emit('game:error', { message: (err as Error).message });
+      await restoreTurnTimer(data.roomId, io);
     }
   });
 
@@ -511,6 +690,19 @@ export function registerGameHandlers(io: Server, socket: Socket): void {
       }
       const roomPlayer = room.players.find((p) => p.socketId === socket.id);
       if (!roomPlayer) return;
+
+      // declareOnCards() throws when it is not this player's turn or they have
+      // not acted yet. Check first so a stray call can't kill the room's turn
+      // timer on the way to the catch block.
+      const currentPlayer = room.state.players[room.state.currentPlayerIndex];
+      if (currentPlayer?.id !== roomPlayer.playerId) {
+        socket.emit('game:error', { message: 'Not your turn' });
+        return;
+      }
+      if (!room.state.currentPlayerHasActed) {
+        socket.emit('game:error', { message: 'Play or draw before declaring' });
+        return;
+      }
 
       clearTurnTimer(data.roomId);
       const { newState, isValid } = declareOnCards(roomPlayer.playerId, room.state);
@@ -532,9 +724,10 @@ export function registerGameHandlers(io: Server, socket: Socket): void {
         io.to(data.roomId).emit('game:state', { state: timedState });
       }
 
-      startTurnTimer(data.roomId, io);
+      await startTurnTimer(data.roomId, io);
     } catch (err) {
       socket.emit('game:error', { message: (err as Error).message });
+      await restoreTurnTimer(data.roomId, io);
     }
   });
 
@@ -592,36 +785,62 @@ export function registerGameHandlers(io: Server, socket: Socket): void {
       } else {
         const gameState = room.state;
         const leavingGamePlayer = gameState.players.find((p) => p.id === playerId);
+        const leavingIndex = gameState.players.findIndex((p) => p.id === playerId);
+        const remaining = gameState.players.filter((p) => p.id !== playerId);
 
-        let updatedState = gameState;
-        if (leavingGamePlayer && leavingGamePlayer.hand.length > 0) {
-          const newDeck = shuffleDeck([...gameState.deck, ...leavingGamePlayer.hand]);
-          updatedState = {
-            ...gameState,
-            deck: newDeck,
-            players: gameState.players.filter((p) => p.id !== playerId),
-          };
-        } else {
-          updatedState = {
-            ...gameState,
-            players: gameState.players.filter((p) => p.id !== playerId),
-          };
-        }
+        // Whoever should hold the turn afterwards, resolved by player id —
+        // array indices shift once the leaver is spliced out. If the leaver
+        // held the turn, play passes to the next seat in the current direction.
+        const stepDir = gameState.direction === 'clockwise' ? 1 : -1;
+        const handoverId =
+          leavingIndex === gameState.currentPlayerIndex
+            ? gameState.players[
+                ((leavingIndex + stepDir) % gameState.players.length + gameState.players.length) %
+                  gameState.players.length
+              ]?.id
+            : gameState.players[gameState.currentPlayerIndex]?.id;
+        const resolvedIndex = remaining.findIndex((p) => p.id === handoverId);
+
+        let updatedState: GameState = {
+          ...gameState,
+          // Their cards go back into the draw pile
+          deck:
+            leavingGamePlayer && leavingGamePlayer.hand.length > 0
+              ? shuffleDeck([...gameState.deck, ...leavingGamePlayer.hand])
+              : gameState.deck,
+          players: remaining,
+          currentPlayerIndex: resolvedIndex >= 0 ? resolvedIndex : 0,
+          // If the leaver held the turn, the incoming player starts fresh
+          currentPlayerHasActed:
+            leavingIndex === gameState.currentPlayerIndex ? false : gameState.currentPlayerHasActed,
+          missNextTurn: gameState.missNextTurn.filter((id) => id !== playerId),
+          onCardsDeclarations: gameState.onCardsDeclarations.filter((id) => id !== playerId),
+        };
 
         if (updatedState.players.length === 1) {
           const winner = updatedState.players[0]!;
           const lastPlace = updatedState.placements.length + 1;
           const finalPlacements = [...updatedState.placements, { playerId: winner.id, place: lastPlace }];
           updatedState = { ...updatedState, phase: 'game-over', winnerId: winner.id, placements: finalPlacements };
-          await updateRoom({ ...room, state: updatedState });
+          // Last player standing takes the win, same as a timeout kick
+          if (updatedState.placements.length === 1) {
+            updatedState = awardWin(winner.id, updatedState);
+          }
+          clearTurnTimer(roomId);
+          await updateRoom({ ...room, state: updatedState, status: 'finished' });
           io.to(roomId).emit('game:state', { state: updatedState });
           io.to(roomId).emit('game:over', { winnerId: winner.id, placements: updatedState.placements });
         } else if (updatedState.players.length === 0) {
+          clearTurnTimer(roomId);
           await leaveRoom(roomId, socket.id);
         } else {
-          await updateRoom({ ...room, state: updatedState });
-          io.to(roomId).emit('game:state', { state: updatedState });
+          const timedState = withTimer(updatedState);
+          await updateRoom({ ...room, state: timedState });
+          io.to(roomId).emit('game:state', { state: timedState });
           io.to(roomId).emit('game:player-left', { playerId, playerName });
+          // Restart the clock for whoever now holds the turn
+          clearTurnTimer(roomId);
+          await startTurnTimer(roomId, io);
         }
 
         await removeSocketRoom(socket.id);
@@ -633,9 +852,23 @@ export function registerGameHandlers(io: Server, socket: Socket): void {
     }
   });
 
-  // game:reaction — { roomId, playerId, reactionId }
-  socket.on('game:reaction', (data: { roomId: string; playerId: string; reactionId: string }) => {
-    io.to(data.roomId).emit('game:reaction', { playerId: data.playerId, reactionId: data.reactionId });
+  // game:reaction — { reactionId }
+  // The sender is resolved from the socket, not taken from the payload, so a
+  // client cannot post reactions as another player or into another room.
+  socket.on('game:reaction', async (data: { reactionId: string }) => {
+    try {
+      const room = await getRoomBySocket(socket.id);
+      if (!room) return;
+      const player = room.players.find((p) => p.socketId === socket.id);
+      if (!player) return;
+      if (typeof data?.reactionId !== 'string') return;
+      io.to(room.id).emit('game:reaction', {
+        playerId: player.playerId,
+        reactionId: data.reactionId,
+      });
+    } catch {
+      // reactions are cosmetic — never surface an error for them
+    }
   });
 
   // game:chat — { messageId, messageText }
@@ -680,25 +913,11 @@ export function registerGameHandlers(io: Server, socket: Socket): void {
     broadcastQueueUpdate(io);
 
     if (matchmakingQueue.length >= TARGET_PLAYERS) {
-      startMatchmakingGame(io);
+      void startMatchmakingGame(io);
       return;
     }
 
-    if (!matchmakingTimer) {
-      matchmakingTimer = setTimeout(() => {
-        matchmakingTimer = null;
-        if (matchmakingQueue.length >= MIN_PLAYERS) {
-          startMatchmakingGame(io);
-        } else {
-          matchmakingQueue.forEach((entry) => {
-            io.to(entry.socketId).emit('queue:failed', {
-              reason: 'Not enough players found. Try again or play vs AI.',
-            });
-          });
-          matchmakingQueue.length = 0;
-        }
-      }, QUEUE_WAIT_MS);
-    }
+    armMatchmakingTimer(io);
   });
 
   // queue:leave

@@ -32,6 +32,7 @@ function makeState(overrides: Partial<GameState> = {}): GameState {
     currentPlayerHasActed: false,
     placements: [],
     consecutiveDraws: {},
+    missNextTurn: [],
     ...overrides,
   };
 }

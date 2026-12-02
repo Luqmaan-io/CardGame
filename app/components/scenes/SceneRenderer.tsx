@@ -1,3 +1,6 @@
+// Kept intentionally: scene rendering is WIP, not dead code. The scene-zone
+// block in RoundTable.tsx that renders this is commented out pending the
+// Three.js version ("Scene zones — disabled, Three.js version coming").
 import React from 'react';
 import { HolographicOverlay } from './HolographicOverlay';
 import { getScene } from './sceneRegistry';

@@ -351,7 +351,7 @@ const styles = StyleSheet.create({
   },
   scoreText: {
     color: THEME.gold,
-    fontSize: 11,
+    fontSize: 12,
     fontWeight: '700',
   },
   crown: {
@@ -400,7 +400,7 @@ const styles = StyleSheet.create({
   },
   unlockBannerCta: {
     color: THEME.gold,
-    fontSize: 11,
+    fontSize: 12,
     letterSpacing: 1,
     textTransform: 'uppercase',
     marginTop: 2,

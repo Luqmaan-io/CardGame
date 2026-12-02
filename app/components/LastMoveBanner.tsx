@@ -27,7 +27,7 @@ function MiniCard({ card }: { card: Card }) {
     }}>
       <Text style={{
         color: isRed ? THEME.cardRed : '#1A1A2E',
-        fontSize: 11,
+        fontSize: 12,
         fontWeight: '500',
         lineHeight: 13,
       }}>

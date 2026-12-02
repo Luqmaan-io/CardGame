@@ -671,7 +671,7 @@ const styles = StyleSheet.create({
 
   // ── Section titles ────────────────────────────────────────────────────────
   sectionTitle: {
-    fontSize: 11,
+    fontSize: 12,
     fontWeight: '600',
     color: THEME.textMuted,
     textTransform: 'uppercase',
@@ -694,7 +694,7 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
   },
   statValue: { fontSize: 24, fontWeight: '500' },
-  statLabel: { fontSize: 11, color: THEME.textMuted, marginTop: 4 },
+  statLabel: { fontSize: 12, color: THEME.textMuted, marginTop: 4 },
 
   // ── Recent form ───────────────────────────────────────────────────────────
   recentFormRow: {
@@ -728,7 +728,7 @@ const styles = StyleSheet.create({
   },
   rivalCardEmptyGreen: { borderColor: 'rgba(93,202,165,0.15)' },
   rivalInfo: { gap: 2, flex: 1 },
-  rivalRole: { fontSize: 11, fontWeight: '600', color: THEME.danger, textTransform: 'uppercase', letterSpacing: 1 },
+  rivalRole: { fontSize: 12, fontWeight: '600', color: THEME.danger, textTransform: 'uppercase', letterSpacing: 1 },
   rivalName: { fontSize: 18, fontWeight: '700' },
   rivalCount: { fontSize: 12, color: THEME.textMuted },
   rivalEmptyText: { color: THEME.textMuted, fontSize: 14 },

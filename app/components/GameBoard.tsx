@@ -330,7 +330,12 @@ export function GameBoard({
         {/* Discard pile — loose stack effect + active suit pill built in */}
         <View style={styles.pileGroup} ref={discardPileRef}>
           <View style={styles.pileOuter}>
-            <DiscardPile discard={discard} activeSuit={activeSuit} />
+            <DiscardPile
+              discard={discard}
+              activeSuit={activeSuit}
+              cardWidth={68}
+              cardHeight={99}
+            />
           </View>
           <Text style={styles.pileLabel}>Discard</Text>
         </View>
@@ -433,20 +438,20 @@ const styles = StyleSheet.create({
   },
   strikeIconText: {
     color: '#fff',
-    fontSize: 10,
+    fontSize: 12,
     fontWeight: '900',
     lineHeight: 14,
   },
   opponentName: {
     color: '#fff',
-    fontSize: 11,
+    fontSize: 12,
     fontWeight: '600',
     opacity: 0.9,
     maxWidth: 110,
   },
   onCardsLabel: {
     color: '#ffc107',
-    fontSize: 10,
+    fontSize: 12,
     fontWeight: '700',
     letterSpacing: 0.3,
   },
@@ -470,7 +475,7 @@ const styles = StyleSheet.create({
   },
   cardCountText: {
     color: '#fff',
-    fontSize: 11,
+    fontSize: 12,
     fontWeight: '700',
   },
 
@@ -489,7 +494,7 @@ const styles = StyleSheet.create({
   },
   pileLabel: {
     color: 'rgba(255,255,255,0.6)',
-    fontSize: 11,
+    fontSize: 12,
     fontWeight: '600',
     textTransform: 'uppercase',
     letterSpacing: 0.8,
@@ -540,7 +545,7 @@ const styles = StyleSheet.create({
   },
   deckCountText: {
     color: '#fff',
-    fontSize: 10,
+    fontSize: 12,
     fontWeight: '700',
   },
 

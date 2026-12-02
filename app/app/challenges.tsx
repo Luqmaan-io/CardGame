@@ -256,7 +256,7 @@ const challengeStyles = StyleSheet.create({
   },
   unlockLabel: {
     color: THEME.textMuted,
-    fontSize: 11,
+    fontSize: 12,
   },
   animBadge: {
     backgroundColor: 'rgba(201,168,76,0.2)',
@@ -266,7 +266,7 @@ const challengeStyles = StyleSheet.create({
   },
   animBadgeText: {
     color: THEME.gold,
-    fontSize: 9,
+    fontSize: 12,
     fontWeight: '700',
   },
   equippedBadge: {
@@ -277,7 +277,7 @@ const challengeStyles = StyleSheet.create({
   },
   equippedBadgeText: {
     color: THEME.appBackground,
-    fontSize: 9,
+    fontSize: 12,
     fontWeight: '800',
   },
 })
@@ -288,7 +288,7 @@ function SectionHeader({ title }: { title: string }) {
   return (
     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 12, marginTop: 20 }}>
       <View style={{ width: 16, height: 0.5, backgroundColor: THEME.gold }} />
-      <Text style={{ color: THEME.gold, fontSize: 10, letterSpacing: 2, textTransform: 'uppercase' }}>
+      <Text style={{ color: THEME.gold, fontSize: 12, letterSpacing: 2, textTransform: 'uppercase' }}>
         {title}
       </Text>
     </View>
@@ -542,18 +542,18 @@ const styles = StyleSheet.create({
   },
   nearestLabel: {
     color: THEME.textMuted,
-    fontSize: 10,
+    fontSize: 12,
     letterSpacing: 1,
     textTransform: 'uppercase',
   },
   nearestName: {
     color: THEME.gold,
-    fontSize: 11,
+    fontSize: 12,
     fontWeight: '600',
   },
   nearestProgress: {
     color: THEME.textMuted,
-    fontSize: 10,
+    fontSize: 12,
     fontWeight: '500',
     minWidth: 42,
     textAlign: 'right',

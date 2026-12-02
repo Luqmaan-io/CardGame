@@ -36,7 +36,7 @@ function SectionHeader({ title }: { title: string }) {
       <View style={{ width: 16, height: 0.5, backgroundColor: THEME.gold }} />
       <Text style={{
         color: THEME.gold,
-        fontSize: 10,
+        fontSize: 12,
         letterSpacing: 2,
         textTransform: 'uppercase',
       }}>
@@ -238,11 +238,11 @@ export default function HomeActivity({ userId, isGuest }: HomeActivityProps) {
                 <Text style={{ color: item.colourHex, fontSize: 13, fontWeight: '500' }}>
                   {item.username}
                 </Text>
-                <Text style={{ color: THEME.textMuted, fontSize: 11 }}>
+                <Text style={{ color: THEME.textMuted, fontSize: 12 }}>
                   {item.detail}
                 </Text>
               </View>
-              <Text style={{ color: THEME.textMuted, fontSize: 11 }}>
+              <Text style={{ color: THEME.textMuted, fontSize: 12 }}>
                 {item.timeAgo}
               </Text>
             </View>
@@ -307,7 +307,7 @@ export default function HomeActivity({ userId, isGuest }: HomeActivityProps) {
         >
           <Text style={{
             color: THEME.gold,
-            fontSize: 11,
+            fontSize: 12,
             letterSpacing: 1,
             textTransform: 'uppercase',
           }}>

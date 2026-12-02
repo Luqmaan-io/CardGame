@@ -6,42 +6,65 @@ import {
   PanResponderGestureState,
   View,
   StyleSheet,
-  useWindowDimensions,
 } from 'react-native';
 import { Card } from './Card';
 import type { Card as CardType } from '../../engine/types';
+import {
+  ARC_HEIGHT,
+  DRAG_LIFT,
+  SELECTED_LIFT,
+  handCardMetrics,
+  handFanLayout,
+  useLayout,
+  type Layout,
+} from '../utils/responsive';
 
 // ─── Constants ────────────────────────────────────────────────────────────────
 
-const CARD_W = 88;
-const CARD_H = 124;
 const MAX_ROTATION = 20;
-const ARC_HEIGHT = 16;
-const SELECTED_LIFT = 20;
-const DRAG_LIFT = 15;
 const DRAG_DELAY_MS = 120;
-const PAD_TOP = SELECTED_LIFT + DRAG_LIFT + 8;
-const PAD_BOTTOM = 16;
-const CONTAINER_HEIGHT = PAD_TOP + ARC_HEIGHT + CARD_H + PAD_BOTTOM;
+const TAP_MAX_MS = 500;
 
 // ─── Layout helpers ───────────────────────────────────────────────────────────
+// Card size and fan geometry are resolved per render from the viewport, so each
+// helper takes the current metrics rather than reading module constants.
 
-function computeLayout(n: number, screenWidth: number): { spacing: number; startX: number } {
-  const maxSpacing = CARD_W * 0.65;
-  const spacing =
-    n <= 1 ? 0 : Math.min(maxSpacing, (screenWidth - 32 - CARD_W) / (n - 1));
-  const totalSpan = (n - 1) * spacing;
-  const startX = (screenWidth - CARD_W) / 2 - totalSpan / 2;
-  return { spacing, startX };
+interface FanMetrics {
+  cardWidth: number;
+  cardHeight: number;
+  spacing: number;
+  startX: number;
+  padTop: number;
+  arcHeight: number;
+  selectedLift: number;
+  dragLift: number;
+}
+
+function computeFan(layout: Layout, cardCount: number): FanMetrics {
+  const { width: cardWidth, height: cardHeight } = handCardMetrics(layout, cardCount);
+  const { spacing, startX } = handFanLayout(layout, cardCount, cardWidth, cardHeight);
+  const selectedLift = layout.s(SELECTED_LIFT);
+  const dragLift = layout.s(DRAG_LIFT);
+  return {
+    cardWidth,
+    cardHeight,
+    spacing,
+    startX,
+    // Headroom above the fan so a lifted or dragged card is never clipped
+    padTop: selectedLift + dragLift + layout.s(8),
+    arcHeight: layout.s(ARC_HEIGHT),
+    selectedLift,
+    dragLift,
+  };
 }
 
 function getT(index: number, n: number): number {
   return n <= 1 ? 0 : (index / (n - 1)) * 2 - 1;
 }
 
-function getArcY(index: number, n: number): number {
+function getArcY(index: number, n: number, fan: FanMetrics): number {
   const t = getT(index, n);
-  return PAD_TOP + ARC_HEIGHT * (1 - t * t);
+  return fan.padTop + fan.arcHeight * (1 - t * t);
 }
 
 function getRotation(index: number, n: number): number {
@@ -63,28 +86,19 @@ function targetShift(
 
 // ─── Hit-test helpers ─────────────────────────────────────────────────────────
 
-function cardAtLocalX(
-  localX: number,
-  n: number,
-  startX: number,
-  spacing: number
-): number {
+function cardAtLocalX(localX: number, n: number, fan: FanMetrics): number {
+  // Walk from the top of the stack down so the visually frontmost card wins
   for (let i = n - 1; i >= 0; i--) {
-    const x = startX + i * spacing;
-    if (localX >= x && localX <= x + CARD_W) return i;
+    const x = fan.startX + i * fan.spacing;
+    if (localX >= x && localX <= x + fan.cardWidth) return i;
   }
-  if (localX < startX) return 0;
+  if (localX < fan.startX) return 0;
   return Math.max(0, n - 1);
 }
 
-function localXToHoverIdx(
-  localX: number,
-  n: number,
-  startX: number,
-  spacing: number
-): number {
-  if (spacing === 0 || n <= 1) return 0;
-  const raw = Math.round((localX - startX - CARD_W / 2) / spacing);
+function localXToHoverIdx(localX: number, n: number, fan: FanMetrics): number {
+  if (fan.spacing === 0 || n <= 1) return 0;
+  const raw = Math.round((localX - fan.startX - fan.cardWidth / 2) / fan.spacing);
   return Math.max(0, Math.min(n - 1, raw));
 }
 
@@ -101,6 +115,8 @@ interface HandProps {
   // When provided, only render the first visibleCardCount cards.
   // Used during the deal animation to reveal cards one by one.
   visibleCardCount?: number;
+  backDesignId?: string;
+  faceDesignId?: string;
 }
 
 // ─── Component ────────────────────────────────────────────────────────────────
@@ -114,8 +130,10 @@ export function Hand({
   faceDown = false,
   isMyTurn = true,
   visibleCardCount,
+  backDesignId,
+  faceDesignId,
 }: HandProps) {
-  const { width: screenWidth } = useWindowDimensions();
+  const layout = useLayout();
 
   // ── Deal mode vs normal mode ──────────────────────────────────────────────
   // dealMode: visibleCardCount is defined — slice cards and disable drag
@@ -140,6 +158,10 @@ export function Hand({
   const renderCards = isDealMode
     ? cards.slice(0, visibleCardCount)
     : localCards;
+
+  const n = renderCards.length;
+  const fan = computeFan(layout, n);
+  const containerHeight = fan.padTop + fan.arcHeight + fan.cardHeight + layout.s(12);
 
   // ── Slide-in animation for newly dealt cards ───────────────────────────────
   // Tracks the index of the most recently revealed card so we can animate it.
@@ -184,8 +206,9 @@ export function Hand({
   // ── Stable refs ────────────────────────────────────────────────────────────
   const localCardsRef = useRef(renderCards);
   localCardsRef.current = renderCards;
-  const screenWidthRef = useRef(screenWidth);
-  screenWidthRef.current = screenWidth;
+  // Pan handlers run outside the render pass, so they read geometry from here
+  const fanRef = useRef(fan);
+  fanRef.current = fan;
   const isMyTurnRef = useRef(isMyTurn);
   isMyTurnRef.current = isMyTurn;
   const faceDownRef = useRef(faceDown);
@@ -200,6 +223,7 @@ export function Hand({
   isDealModeRef.current = isDealMode;
   const containerPageXRef = useRef(0);
   const hoverIdxRef = useRef<number | null>(null);
+  const lastKnownX = useRef<number>(0);
 
   const dragStateRef = useRef<{
     cardIndex: number;
@@ -219,8 +243,8 @@ export function Hand({
   });
 
   function doAnimateShifts(dragIdx: number, hoverI: number, spacing: number): void {
-    const n = localCardsRef.current.length;
-    for (let i = 0; i < n; i++) {
+    const count = localCardsRef.current.length;
+    for (let i = 0; i < count; i++) {
       if (i === dragIdx) continue;
       const anim = shiftAnims.current[i];
       if (!anim) continue;
@@ -248,19 +272,19 @@ export function Hand({
     onGrant(gestureState) {
       // Block all interaction during deal
       if (isDealModeRef.current) return;
-      const n = localCardsRef.current.length;
-      if (n <= 1 || faceDownRef.current) return;
+      const count = localCardsRef.current.length;
+      if (count <= 1 || faceDownRef.current) return;
 
-      const { spacing, startX } = computeLayout(n, screenWidthRef.current);
+      const f = fanRef.current;
       const localX = gestureState.x0 - containerPageXRef.current;
-      const touchedIdx = cardAtLocalX(localX, n, startX, spacing);
+      const touchedIdx = cardAtLocalX(localX, count, f);
 
       dragStateRef.current = {
         cardIndex: touchedIdx,
         pressTime: Date.now(),
         isDragging: false,
-        origCardX: startX + touchedIdx * spacing,
-        origCardY: getArcY(touchedIdx, n),
+        origCardX: f.startX + touchedIdx * f.spacing,
+        origCardY: getArcY(touchedIdx, count, f),
       };
     },
 
@@ -268,6 +292,7 @@ export function Hand({
       if (isDealModeRef.current) return;
       const ds = dragStateRef.current;
       if (!ds) return;
+      const f = fanRef.current;
 
       if (!ds.isDragging) {
         if (Date.now() - ds.pressTime < DRAG_DELAY_MS) return;
@@ -279,7 +304,7 @@ export function Hand({
         }
 
         dragCardX.setValue(ds.origCardX + gestureState.dx);
-        dragCardY.setValue(ds.origCardY + gestureState.dy - DRAG_LIFT);
+        dragCardY.setValue(ds.origCardY + gestureState.dy - f.dragLift);
         Animated.spring(dragScale, {
           toValue: 1.1,
           useNativeDriver: false,
@@ -289,31 +314,25 @@ export function Hand({
 
         setDraggingIdx(ds.cardIndex);
 
-        const { spacing, startX } = computeLayout(
-          localCardsRef.current.length,
-          screenWidthRef.current
-        );
         const localX = gestureState.moveX - containerPageXRef.current;
-        const newHover = localXToHoverIdx(localX, localCardsRef.current.length, startX, spacing);
+        const newHover = localXToHoverIdx(localX, localCardsRef.current.length, f);
         hoverIdxRef.current = newHover;
-        doAnimateShifts(ds.cardIndex, newHover, spacing);
+        doAnimateShifts(ds.cardIndex, newHover, f.spacing);
         return;
       }
 
       dragCardX.setValue(ds.origCardX + gestureState.dx);
-      dragCardY.setValue(ds.origCardY + gestureState.dy - DRAG_LIFT);
+      dragCardY.setValue(ds.origCardY + gestureState.dy - f.dragLift);
 
       if (gestureState.moveX !== 0) lastKnownX.current = gestureState.moveX;
 
-      const { spacing, startX } = computeLayout(
-        localCardsRef.current.length,
-        screenWidthRef.current
-      );
-      const localX = (gestureState.moveX !== 0 ? gestureState.moveX : lastKnownX.current) - containerPageXRef.current;
-      const newHover = localXToHoverIdx(localX, localCardsRef.current.length, startX, spacing);
+      const localX =
+        (gestureState.moveX !== 0 ? gestureState.moveX : lastKnownX.current) -
+        containerPageXRef.current;
+      const newHover = localXToHoverIdx(localX, localCardsRef.current.length, f);
       if (newHover !== hoverIdxRef.current) {
         hoverIdxRef.current = newHover;
-        doAnimateShifts(ds.cardIndex, newHover, spacing);
+        doAnimateShifts(ds.cardIndex, newHover, f.spacing);
       }
     },
 
@@ -326,7 +345,7 @@ export function Hand({
       if (!ds.isDragging) {
         const elapsed = Date.now() - ds.pressTime;
         if (
-          elapsed < 500 &&
+          elapsed < TAP_MAX_MS &&
           !faceDownRef.current &&
           isMyTurnRef.current &&
           onCardSelectRef.current
@@ -339,14 +358,14 @@ export function Hand({
 
       // Recalculate drop index from release position using closest-card-centre distance
       const fromIdx = ds.cardIndex;
-      const n = localCardsRef.current.length;
-      const { spacing, startX } = computeLayout(n, screenWidthRef.current);
+      const count = localCardsRef.current.length;
+      const f = fanRef.current;
       const releaseX = gestureState.moveX !== 0 ? gestureState.moveX : lastKnownX.current;
       const releaseLocalX = releaseX - containerPageXRef.current;
       let toIdx = 0;
       let minDist = Infinity;
-      for (let i = 0; i < n; i++) {
-        const centre = startX + i * spacing + CARD_W / 2;
+      for (let i = 0; i < count; i++) {
+        const centre = f.startX + i * f.spacing + f.cardWidth / 2;
         const dist = Math.abs(releaseLocalX - centre);
         if (dist < minDist) { minDist = dist; toIdx = i; }
       }
@@ -387,14 +406,9 @@ export function Hand({
     })
   ).current;
 
-  const lastKnownX = useRef<number>(0);
-
   const containerRef = useRef<View>(null);
 
   // ── Render ─────────────────────────────────────────────────────────────────
-
-  const n = renderCards.length;
-  const { spacing, startX } = computeLayout(n, screenWidth);
 
   function inValidPlay(card: CardType): boolean {
     return validPlays.some((combo) =>
@@ -411,7 +425,7 @@ export function Hand({
   return (
     <View
       ref={containerRef}
-      style={[styles.container, { width: screenWidth, height: CONTAINER_HEIGHT }]}
+      style={[styles.container, { width: layout.width, height: containerHeight }]}
       onLayout={() => {
         containerRef.current?.measure((_, __, ___, ____, pageX) => {
           containerPageXRef.current = pageX;
@@ -432,8 +446,9 @@ export function Hand({
         const isDragging = index === draggingIdx;
         const rot = getRotation(index, n);
         const yPos =
-          getArcY(index, n) - (!isDragging && isSelected(card) ? SELECTED_LIFT : 0);
-        const xPos = startX + index * spacing;
+          getArcY(index, n, fan) -
+          (!isDragging && isSelected(card) ? fan.selectedLift : 0);
+        const xPos = fan.startX + index * fan.spacing;
         const shiftAnim = shiftAnims.current[index] ?? new Animated.Value(0);
 
         // Apply slide-in translateX for the most recently dealt card
@@ -454,7 +469,15 @@ export function Hand({
                 },
               ]}
             >
-              <Card card={card} faceDown={faceDown} isDisabled />
+              <Card
+                card={card}
+                faceDown={faceDown}
+                isDisabled
+                width={fan.cardWidth}
+                height={fan.cardHeight}
+                backDesignId={backDesignId}
+                faceDesignId={faceDesignId}
+              />
             </View>
           );
         }
@@ -481,6 +504,10 @@ export function Hand({
               isSelected={isSelected(card)}
               isValid={!faceDown && inValidPlay(card) && !isDealMode}
               isDisabled={!isMyTurn || isDealMode}
+              width={fan.cardWidth}
+              height={fan.cardHeight}
+              backDesignId={backDesignId}
+              faceDesignId={faceDesignId}
             />
           </Animated.View>
         );
@@ -500,7 +527,15 @@ export function Hand({
             },
           ]}
         >
-          <Card card={draggingCard} faceDown={faceDown} isDisabled={false} />
+          <Card
+            card={draggingCard}
+            faceDown={faceDown}
+            isDisabled={false}
+            width={fan.cardWidth}
+            height={fan.cardHeight}
+            backDesignId={backDesignId}
+            faceDesignId={faceDesignId}
+          />
         </Animated.View>
       )}
     </View>

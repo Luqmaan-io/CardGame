@@ -832,7 +832,7 @@ const styles = StyleSheet.create({
   },
   navIconLabel: {
     color: THEME.textMuted,
-    fontSize: 9,
+    fontSize: 12,
     fontWeight: '600',
   },
   badge: {
@@ -849,7 +849,7 @@ const styles = StyleSheet.create({
   },
   badgeText: {
     color: '#ffffff',
-    fontSize: 9,
+    fontSize: 12,
     fontWeight: '800',
   },
   lockOverlay: {
@@ -861,7 +861,7 @@ const styles = StyleSheet.create({
     padding: 1,
   },
   lockOverlayText: {
-    fontSize: 10,
+    fontSize: 12,
   },
   // ── Mode selector ─────────────────────────────────────────
   modeRow: {
@@ -895,7 +895,7 @@ const styles = StyleSheet.create({
     color: THEME.gold,
   },
   modeBtnSub: {
-    fontSize: 9,
+    fontSize: 12,
     color: THEME.textMuted,
     textAlign: 'center',
     letterSpacing: 0.5,
@@ -989,13 +989,13 @@ const styles = StyleSheet.create({
   },
   matchPlayerName: {
     color: THEME.textPrimary,
-    fontSize: 11,
+    fontSize: 12,
     fontWeight: '600',
     textAlign: 'center',
   },
   aiLabel: {
     color: THEME.textMuted,
-    fontSize: 9,
+    fontSize: 12,
     fontWeight: '700',
     backgroundColor: THEME.surfaceBackground,
     paddingHorizontal: 4,
@@ -1044,7 +1044,7 @@ const styles = StyleSheet.create({
 
   // ── Inputs ────────────────────────────────────────────────
   inputLabel: {
-    fontSize: 11,
+    fontSize: 12,
     fontWeight: '600',
     color: THEME.textSecondary,
     textTransform: 'uppercase',
@@ -1187,7 +1187,7 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   roomCodeLabel: {
-    fontSize: 11,
+    fontSize: 12,
     fontWeight: '600',
     color: THEME.textSecondary,
     textTransform: 'uppercase',
@@ -1224,7 +1224,7 @@ const styles = StyleSheet.create({
   },
   pulsingDots: {
     color: THEME.gold,
-    fontSize: 10,
+    fontSize: 12,
     letterSpacing: 2,
     width: 28,
   },
@@ -1256,7 +1256,7 @@ const styles = StyleSheet.create({
   },
   hostBadge: {
     color: THEME.gold,
-    fontSize: 10,
+    fontSize: 12,
     fontWeight: '700',
     backgroundColor: 'rgba(201,168,76,0.15)',
     paddingHorizontal: 6,
@@ -1265,7 +1265,7 @@ const styles = StyleSheet.create({
   },
   youBadge: {
     color: THEME.success,
-    fontSize: 10,
+    fontSize: 12,
     fontWeight: '700',
     backgroundColor: 'rgba(93,202,165,0.15)',
     paddingHorizontal: 6,

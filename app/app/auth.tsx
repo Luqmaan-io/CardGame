@@ -422,7 +422,7 @@ const styles = StyleSheet.create({
     marginBottom: 8,
   },
   label: {
-    fontSize: 11,
+    fontSize: 12,
     fontWeight: '600',
     color: THEME.textSecondary,
     textTransform: 'uppercase',

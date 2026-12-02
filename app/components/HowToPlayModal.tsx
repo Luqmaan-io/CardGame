@@ -278,7 +278,7 @@ const styles = StyleSheet.create({
     fontWeight: '900',
   },
   powerSuits: {
-    fontSize: 10,
+    fontSize: 12,
     fontWeight: '700',
     letterSpacing: 1,
   },

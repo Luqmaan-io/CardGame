@@ -9,6 +9,7 @@ import {
   CormorantGaramond_400Regular_Italic,
 } from '@expo-google-fonts/cormorant-garamond';
 import { useSocket } from '../hooks/useSocket';
+import { useOrientationLock } from '../hooks/useOrientationLock';
 import { AuthProvider, useAuth } from '../context/AuthContext';
 import { THEME } from '../utils/theme';
 
@@ -65,6 +66,9 @@ function LoadingScreen() {
 }
 
 export default function RootLayout() {
+  // Phones portrait-only, tablets free to rotate
+  useOrientationLock();
+
   const [fontsLoaded] = useFonts({
     Cormorant_400Regular: CormorantGaramond_400Regular,
     Cormorant_600SemiBold: CormorantGaramond_600SemiBold,

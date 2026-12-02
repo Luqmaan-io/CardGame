@@ -134,8 +134,11 @@ export function Card({
     ? (faceDesign?.rankColourRed ?? THEME.cardRed)
     : (faceDesign?.rankColourBlack ?? THEME.cardBlack);
 
-  const rankFontSize = Math.round(height * 0.14);
-  const suitFontSize = Math.round(height * 0.24);
+  // Everything on the face is a proportion of the card so it reads correctly
+  // from a 50px history thumbnail up to a 180px tablet card.
+  const rankFontSize = Math.round(height * 0.145);
+  const suitFontSize = Math.round(height * 0.26);
+  const cornerInset = Math.max(2, Math.round(height * 0.035));
   const borderRadius = faceDesign?.cornerStyle === 'sharp'
     ? Math.round(height * 0.03)
     : faceDesign?.cornerStyle === 'rounded'
@@ -174,11 +177,20 @@ export function Card({
           ]}
         >
           {/* Top-left rank + suit */}
-          <View style={styles.rankCornerTL}>
-            <Text style={[styles.rankText, { fontSize: rankFontSize, color: suitColour }]}>
+          <View style={[styles.rankCornerTL, { top: cornerInset, left: cornerInset + 1 }]}>
+            <Text
+              style={[
+                styles.rankText,
+                { fontSize: rankFontSize, lineHeight: rankFontSize * 1.1, color: suitColour },
+              ]}
+            >
               {card.rank}
             </Text>
-            <Text style={[styles.suitSmall, { fontSize: rankFontSize - 2, color: suitColour }]}>
+            <Text
+              style={[
+                { fontSize: rankFontSize * 0.86, lineHeight: rankFontSize, color: suitColour },
+              ]}
+            >
               {symbol}
             </Text>
           </View>
@@ -189,11 +201,25 @@ export function Card({
           </Text>
 
           {/* Bottom-right rank + suit (rotated 180°) */}
-          <View style={[styles.rankCornerBR, { transform: [{ rotate: '180deg' }] }]}>
-            <Text style={[styles.rankText, { fontSize: rankFontSize, color: suitColour }]}>
+          <View
+            style={[
+              styles.rankCornerBR,
+              { bottom: cornerInset, right: cornerInset + 1, transform: [{ rotate: '180deg' }] },
+            ]}
+          >
+            <Text
+              style={[
+                styles.rankText,
+                { fontSize: rankFontSize, lineHeight: rankFontSize * 1.1, color: suitColour },
+              ]}
+            >
               {card.rank}
             </Text>
-            <Text style={[styles.suitSmall, { fontSize: rankFontSize - 2, color: suitColour }]}>
+            <Text
+              style={[
+                { fontSize: rankFontSize * 0.86, lineHeight: rankFontSize, color: suitColour },
+              ]}
+            >
               {symbol}
             </Text>
           </View>
@@ -205,8 +231,7 @@ export function Card({
 
 const styles = StyleSheet.create({
   card: {
-    width: 88,
-    height: 124,
+    // Dimensions always come from props — see CARD_ASPECT in utils/responsive.
     shadowColor: '#000',
     shadowOffset: { width: 0, height: 2 },
     shadowOpacity: 0.25,
@@ -242,22 +267,14 @@ const styles = StyleSheet.create({
   },
   rankCornerTL: {
     position: 'absolute',
-    top: 4,
-    left: 5,
     alignItems: 'center',
   },
   rankCornerBR: {
     position: 'absolute',
-    bottom: 4,
-    right: 5,
     alignItems: 'center',
   },
   rankText: {
     fontWeight: '800',
-    lineHeight: 16,
-  },
-  suitSmall: {
-    lineHeight: 13,
   },
   suitCenter: {
     position: 'absolute',

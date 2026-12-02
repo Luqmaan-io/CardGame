@@ -258,7 +258,8 @@ const styles = StyleSheet.create({
   tabPillActive: { backgroundColor: THEME.surfaceBackground, borderColor: THEME.gold },
   tabPillText: { fontSize: 13, fontWeight: '600', color: THEME.textMuted },
   tabPillTextActive: { color: THEME.gold },
-  listContent: { paddingHorizontal: 16, paddingBottom: 40, gap: 8 },
+  // Tablets: keep rows to a readable measure rather than stretching them.
+  listContent: { paddingHorizontal: 16, paddingBottom: 40, gap: 8, maxWidth: 600, alignSelf: 'center', width: '100%' },
   row: { flexDirection: 'row', alignItems: 'center', backgroundColor: THEME.cardBackground, borderRadius: 12, padding: 12, gap: 10, borderWidth: 1, borderColor: 'rgba(201,168,76,0.15)' },
   rowTop3: { borderWidth: 1.5 },
   rankNum: { width: 28, fontSize: 15, fontWeight: '700', textAlign: 'center', color: THEME.textMuted },

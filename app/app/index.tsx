@@ -86,6 +86,13 @@ const TIMER_OPTIONS = [
 
 type Mode = 'none' | 'quickplay' | 'private' | 'ai';
 
+/** The three playable modes, per GAME_RULES "Game Modes". */
+const MODES: { key: Exclude<Mode, 'none'>; icon: string; title: string; sub: string }[] = [
+  { key: 'quickplay', icon: '⚡', title: 'Quick Play',   sub: 'Ranked • Global matchmaking' },
+  { key: 'private',   icon: '🔒', title: 'Private Game', sub: 'Play with friends' },
+  { key: 'ai',        icon: '🤖', title: 'vs AI',        sub: 'Solo • Practice' },
+];
+
 export default function HomeScreen() {
   const router = useRouter();
   const { createRoom, joinRoom, startGame } = useSocket();
@@ -356,42 +363,11 @@ export default function HomeScreen() {
         contentContainerStyle={styles.lobbyScroll}
         keyboardShouldPersistTaps="handled"
       >
-        {/* Guest banner */}
-        {isGuest && (
-          <View style={{
-            backgroundColor: 'rgba(201,168,76,0.08)',
-            borderBottomWidth: 0.5,
-            borderBottomColor: 'rgba(201,168,76,0.2)',
-            paddingHorizontal: 16,
-            paddingVertical: 10,
-            flexDirection: 'row',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            marginHorizontal: -20,
-            marginTop: -48,
-            marginBottom: 24,
-          }}>
-            <Text style={{ color: THEME.textMuted, fontSize: 12 }}>
-              Playing as guest — stats not saved
-            </Text>
-            <View style={{ flexDirection: 'row', gap: 12 }}>
-              <TouchableOpacity onPress={() => router.push('/auth')}>
-                <Text style={{ color: THEME.gold, fontSize: 12, fontWeight: '500' }}>
-                  Sign in
-                </Text>
-              </TouchableOpacity>
-              <TouchableOpacity onPress={() => router.push('/auth')}>
-                <Text style={{ color: THEME.gold, fontSize: 12, fontWeight: '500' }}>
-                  Create account
-                </Text>
-              </TouchableOpacity>
-            </View>
-          </View>
-        )}
-
-        {/* Title row with profile icon */}
+        {/* Title, then the nav row beneath it */}
         <View style={styles.titleRow}>
-          <Text style={styles.title}>POWERSTACK</Text>
+          <Text style={styles.title} numberOfLines={1} adjustsFontSizeToFit>
+            POWERSTACK
+          </Text>
           <View style={styles.profileBtnGroup}>
             {/* Cards / Challenges button */}
             <TouchableOpacity style={styles.navIconBtn} onPress={() => router.push('/challenges')}>
@@ -437,28 +413,45 @@ export default function HomeScreen() {
           </View>
         </View>
         {/* ── Mode selector ── */}
-        <View style={styles.modeRow}>
-          <TouchableOpacity
-            style={[styles.modeBtn, mode === 'quickplay' && styles.modeBtnActive]}
-            onPress={() => setMode(mode === 'quickplay' ? 'none' : 'quickplay')}
-          >
-            <Text style={[styles.modeBtnTitle, mode === 'quickplay' && styles.modeBtnTitleActive]}>⚡ Quick Play</Text>
-            <Text style={[styles.modeBtnSub, mode === 'quickplay' && styles.modeBtnSubActive]}>Ranked • Global matchmaking</Text>
-          </TouchableOpacity>
-          <TouchableOpacity
-            style={[styles.modeBtn, mode === 'private' && styles.modeBtnActive]}
-            onPress={() => setMode(mode === 'private' ? 'none' : 'private')}
-          >
-            <Text style={[styles.modeBtnTitle, mode === 'private' && styles.modeBtnTitleActive]}>🔒 Private Game</Text>
-            <Text style={[styles.modeBtnSub, mode === 'private' && styles.modeBtnSubActive]}>Play with friends</Text>
-          </TouchableOpacity>
-          <TouchableOpacity
-            style={[styles.modeBtn, mode === 'ai' && styles.modeBtnActive]}
-            onPress={() => setMode(mode === 'ai' ? 'none' : 'ai')}
-          >
-            <Text style={[styles.modeBtnTitle, mode === 'ai' && styles.modeBtnTitleActive]}>🤖 vs AI</Text>
-            <Text style={[styles.modeBtnSub, mode === 'ai' && styles.modeBtnSubActive]}>Solo • Practice</Text>
-          </TouchableOpacity>
+        {/* Three across only when there is room — at phone widths the labels
+            wrapped onto three lines each and the targets were cramped. */}
+        <View style={[styles.modeRow, !wide && styles.modeRowStacked]}>
+          {MODES.map((m) => {
+            const active = mode === m.key;
+            return (
+              <TouchableOpacity
+                key={m.key}
+                style={[
+                  styles.modeBtn,
+                  !wide && styles.modeBtnStacked,
+                  active && styles.modeBtnActive,
+                ]}
+                onPress={() => setMode(active ? 'none' : m.key)}
+                accessibilityRole="button"
+                accessibilityState={{ selected: active }}
+                accessibilityLabel={`${m.title}. ${m.sub}`}
+              >
+                <Text
+                  style={[
+                    styles.modeBtnTitle,
+                    !wide && styles.modeBtnTitleStacked,
+                    active && styles.modeBtnTitleActive,
+                  ]}
+                >
+                  {m.icon} {m.title}
+                </Text>
+                <Text
+                  style={[
+                    styles.modeBtnSub,
+                    !wide && styles.modeBtnSubStacked,
+                    active && styles.modeBtnSubActive,
+                  ]}
+                >
+                  {m.sub}
+                </Text>
+              </TouchableOpacity>
+            );
+          })}
         </View>
 
         {/* ── Quick Play matchmaking screen ── */}
@@ -806,11 +799,9 @@ const styles = StyleSheet.create({
 
   // ── Title row ─────────────────────────────────────────────
   titleRow: {
-    flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'center',
-    marginBottom: 32,
-    position: 'relative',
+    marginBottom: 24,
+    gap: 16,
   },
   title: {
     fontFamily: 'Cormorant_600SemiBold',
@@ -818,17 +809,22 @@ const styles = StyleSheet.create({
     color: THEME.gold,
     textAlign: 'center',
     letterSpacing: 2,
+    width: '100%',
   },
   profileBtnGroup: {
-    position: 'absolute',
-    right: 0,
     flexDirection: 'row',
     alignItems: 'flex-start',
-    gap: 4,
+    justifyContent: 'space-around',
+    alignSelf: 'stretch',
   },
   navIconBtn: {
     alignItems: 'center',
-    gap: 2,
+    justifyContent: 'flex-start',
+    gap: 4,
+    // Comfortable tap target for the icon + label pair
+    minWidth: 60,
+    minHeight: 56,
+    paddingVertical: 4,
   },
   navIconLabel: {
     color: THEME.textMuted,
@@ -869,6 +865,10 @@ const styles = StyleSheet.create({
     gap: 8,
     marginBottom: 24,
   },
+  modeRowStacked: {
+    flexDirection: 'column',
+    gap: 10,
+  },
   modeBtn: {
     flex: 1,
     padding: 16,
@@ -877,7 +877,17 @@ const styles = StyleSheet.create({
     borderColor: 'rgba(201,168,76,0.25)',
     backgroundColor: 'rgba(17,34,64,0.6)',
     alignItems: 'center',
+    justifyContent: 'center',
     gap: 4,
+    minHeight: 72,
+  },
+  modeBtnStacked: {
+    flex: 0,
+    alignItems: 'flex-start',
+    borderRadius: 10,
+    paddingVertical: 14,
+    paddingHorizontal: 18,
+    minHeight: 64,
   },
   modeBtnActive: {
     backgroundColor: 'rgba(17,34,64,0.9)',
@@ -891,6 +901,10 @@ const styles = StyleSheet.create({
     letterSpacing: 1,
     textTransform: 'uppercase',
   },
+  modeBtnTitleStacked: {
+    textAlign: 'left',
+    fontSize: 15,
+  },
   modeBtnTitleActive: {
     color: THEME.gold,
   },
@@ -899,6 +913,9 @@ const styles = StyleSheet.create({
     color: THEME.textMuted,
     textAlign: 'center',
     letterSpacing: 0.5,
+  },
+  modeBtnSubStacked: {
+    textAlign: 'left',
   },
   modeBtnSubActive: {
     color: THEME.textSecondary,
@@ -1014,6 +1031,11 @@ const styles = StyleSheet.create({
     paddingTop: 48,
     paddingBottom: 40,
     flexGrow: 1,
+    // Tablets: keep content to a readable measure and centre it instead of
+    // stretching list rows and form fields across the full width.
+    maxWidth: 600,
+    alignSelf: 'center',
+    width: '100%',
   },
   cardsRow: {
     flexDirection: 'column',

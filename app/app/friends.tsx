@@ -319,7 +319,8 @@ const styles = StyleSheet.create({
   tabPillTextActive: { color: THEME.gold },
   tabBadge: { backgroundColor: THEME.danger, borderRadius: 8, paddingHorizontal: 5, paddingVertical: 1, minWidth: 16, alignItems: 'center' },
   tabBadgeText: { color: '#ffffff', fontSize: 12, fontWeight: '700' },
-  scroll: { paddingHorizontal: 16, paddingBottom: 40 },
+  // Tablets: keep content to a readable measure rather than stretching it.
+  scroll: { paddingHorizontal: 16, paddingBottom: 40, maxWidth: 600, alignSelf: 'center', width: '100%' },
   addRow: { flexDirection: 'row', gap: 10, marginBottom: 8 },
   codeInput: { flex: 1, backgroundColor: THEME.cardBackground, borderRadius: 10, paddingHorizontal: 16, paddingVertical: 13, fontSize: 16, color: THEME.textPrimary, borderWidth: 1, borderColor: 'rgba(201,168,76,0.2)', letterSpacing: 2, fontWeight: '600' },
   sendBtn: { backgroundColor: THEME.gold, borderRadius: 10, paddingHorizontal: 18, alignItems: 'center', justifyContent: 'center' },

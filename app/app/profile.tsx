@@ -622,7 +622,8 @@ const styles = StyleSheet.create({
   backBtn: { padding: 12 },
   backBtnText: { color: THEME.gold, fontSize: 15 },
 
-  scroll: { paddingHorizontal: 20, paddingBottom: 56 },
+  // Tablets: keep content to a readable measure rather than stretching it.
+  scroll: { paddingHorizontal: 20, paddingBottom: 56, maxWidth: 600, alignSelf: 'center', width: '100%' },
 
   // ── Identity ─────────────────────────────────────────────────────────────
   identitySection: { alignItems: 'center', gap: 12, paddingVertical: 20 },

@@ -379,6 +379,11 @@ const styles = StyleSheet.create({
     paddingTop: 56,
     paddingBottom: 40,
     flexGrow: 1,
+    // Tablets: keep content to a readable measure and centre it instead of
+    // stretching list rows and form fields across the full width.
+    maxWidth: 600,
+    alignSelf: 'center',
+    width: '100%',
   },
   title: {
     fontSize: 38,

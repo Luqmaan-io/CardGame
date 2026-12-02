@@ -22,10 +22,11 @@ Full rules are in GAME_RULES.md — read that file before writing any game logic
 [x] engine/effects.ts
 [x] engine/state.ts
 [x] engine/ai.ts
-[x] engine tests passing (100/100)
+[x] engine tests passing (209/209)
 [x] server scaffolded
-[ ] app scaffolded
+[x] app scaffolded (Expo Router: home, auth, game, results, profile, friends, leaderboard, challenges)
 [x] local prototype working
+[x] responsive layout for phones and tablets (see app/utils/responsive.ts)
 [ ] multiplayer working
 
 ## Commands
@@ -33,12 +34,26 @@ Full rules are in GAME_RULES.md — read that file before writing any game logic
 - `npm run dev:server` — start the game server
 - `npm run dev:app` — start the Expo app
 
+## UI conventions
+- Size from `app/utils/responsive.ts` (`useLayout()`), not hardcoded pixels. It
+  provides breakpoints, length/type scales, spacing, radii, a 44pt minimum
+  touch target and card metrics.
+- Never set a `fontSize` below 12.
+- Import `SafeAreaView` from `react-native-safe-area-context`, never from
+  `react-native` — the latter is an iOS-only no-op.
+- Content inside `RoundTable`'s Layer 1 is rendered in a 600-unit space that is
+  then scaled to the screen. Anything textual there must go through `geo.u()`,
+  or it shrinks with the table and becomes unreadable.
+
 ## Key decisions already made (do not revisit without asking the user)
 - Players cannot win on a power card — they must draw immediately after playing one as their last card
 - Queen cover card CAN continue into a combo
 - Ace can declare any suit including the current one
 - 2-stack penalty: drawing ends turn, no play from drawn cards
-- 8s do NOT chain between players — responding 8 resets the skip to the next player only
+- 8s do NOT chain between players — responding 8 resets the skip to the next player only. The skipped player DOES get a turn in which their only legal play is an 8; if they don't play one they miss their go via `takeSkip()` (no card drawn)
+- The consecutive-draw penalty falls on the drawing player's own next turn (`missNextTurn`), not on the next player in rotation
+- Only 1st place scores a session point — 2nd, 3rd and 4th score nothing
+- Combos wrap between King and Ace in the same suit (Q♠ K♠ A♠ is valid)
 - King in 2-player does NOT act as a skip — direction still reverses
 - Red Jack counters black Jack penalty only — no other effect when played normally
 

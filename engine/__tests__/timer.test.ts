@@ -387,3 +387,83 @@ describe('voluntary leave — cards shuffled back into draw pile', () => {
     expect(newState.players[0]!.hand).toHaveLength(1);
   });
 });
+
+// ─── Timeout while under an 8 skip ───────────────────────────────────────────
+// A skipped player's only legal move is to counter with an 8. Letting the clock
+// run out forfeits that chance — they miss the go and take the strike, but draw
+// nothing, because a missed turn is not a draw.
+
+describe('applyTimeout — under a pending 8 skip', () => {
+  function skippedState(overrides: Partial<GameState> = {}): GameState {
+    return makeState({
+      skipsRemaining: 1,
+      currentPlayerIndex: 0,
+      deck: [{ rank: '9', suit: 'spades' }, { rank: '10', suit: 'spades' }],
+      players: [
+        makePlayer('p1', [{ rank: '7', suit: 'hearts' }]),
+        makePlayer('p2', [{ rank: '8', suit: 'hearts' }]),
+        makePlayer('p3', [{ rank: '4', suit: 'clubs' }]),
+      ],
+      ...overrides,
+    });
+  }
+
+  it('draws no card and consumes the skip', () => {
+    const state = skippedState();
+    const result = applyTimeout(state);
+
+    const p1 = result.players.find((p) => p.id === 'p1')!;
+    expect(p1.hand).toHaveLength(1);          // nothing drawn
+    expect(result.deck).toHaveLength(2);      // deck untouched
+    expect(result.skipsRemaining).toBe(0);    // skip consumed
+    expect(result.currentPlayerIndex).toBe(1);
+  });
+
+  it('still records the timeout strike', () => {
+    const state = skippedState({ timeoutStrikes: { p1: 1 } });
+    const result = applyTimeout(state);
+    expect(result.timeoutStrikes['p1']).toBe(2);
+  });
+
+  it('a third strike still kicks the player, skip or not', () => {
+    const state = skippedState({ timeoutStrikes: { p1: 2 } });
+    const result = applyTimeout(state);
+    expect(result.players.find((p) => p.id === 'p1')).toBeUndefined();
+    // The pending skip dies with the kicked player's turn
+    expect(result.skipsRemaining).toBe(0);
+  });
+});
+
+// ─── Timeout hands over in the current direction ─────────────────────────────
+
+describe('applyTimeout — kick passes play in the current direction', () => {
+  it('anticlockwise: the previous seat takes the turn', () => {
+    const state = makeState({
+      timeoutStrikes: { p2: 2 },
+      currentPlayerIndex: 1,
+      direction: 'anticlockwise',
+      players: [
+        makePlayer('p1', [{ rank: '3', suit: 'hearts' }]),
+        makePlayer('p2', [{ rank: '7', suit: 'hearts' }]),
+        makePlayer('p3', [{ rank: '4', suit: 'clubs' }]),
+      ],
+    });
+    const result = applyTimeout(state);
+    expect(result.players[result.currentPlayerIndex]!.id).toBe('p1');
+  });
+
+  it('clockwise: the next seat takes the turn', () => {
+    const state = makeState({
+      timeoutStrikes: { p2: 2 },
+      currentPlayerIndex: 1,
+      direction: 'clockwise',
+      players: [
+        makePlayer('p1', [{ rank: '3', suit: 'hearts' }]),
+        makePlayer('p2', [{ rank: '7', suit: 'hearts' }]),
+        makePlayer('p3', [{ rank: '4', suit: 'clubs' }]),
+      ],
+    });
+    const result = applyTimeout(state);
+    expect(result.players[result.currentPlayerIndex]!.id).toBe('p3');
+  });
+});

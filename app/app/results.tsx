@@ -283,6 +283,10 @@ const styles = StyleSheet.create({
     paddingHorizontal: 24,
     paddingTop: 40,
     gap: 16,
+    // Tablets: keep the placements list to a readable measure and centre it
+    maxWidth: 600,
+    alignSelf: 'center',
+    width: '100%',
   },
   centred: {
     flex: 1,

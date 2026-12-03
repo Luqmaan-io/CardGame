@@ -5,12 +5,14 @@ import {
   TextInput,
   TouchableOpacity,
   StyleSheet,
-  SafeAreaView,
   ScrollView,
   Modal,
   KeyboardAvoidingView,
   Platform,
-} from 'react-native'
+} from 'react-native';
+// safe-area-context, not react-native: the latter's SafeAreaView is an
+// iOS-only no-op, so Android and web would render under the status bar.
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { useAuth } from '../context/AuthContext'
 import { supabase } from '../lib/supabase'
 import { THEME } from '../utils/theme'
@@ -377,6 +379,11 @@ const styles = StyleSheet.create({
     paddingTop: 56,
     paddingBottom: 40,
     flexGrow: 1,
+    // Tablets: keep content to a readable measure and centre it instead of
+    // stretching list rows and form fields across the full width.
+    maxWidth: 600,
+    alignSelf: 'center',
+    width: '100%',
   },
   title: {
     fontSize: 38,
@@ -420,7 +427,7 @@ const styles = StyleSheet.create({
     marginBottom: 8,
   },
   label: {
-    fontSize: 11,
+    fontSize: 12,
     fontWeight: '600',
     color: THEME.textSecondary,
     textTransform: 'uppercase',

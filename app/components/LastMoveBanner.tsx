@@ -2,6 +2,7 @@ import React from 'react';
 import { View, Text } from 'react-native';
 import Avatar from './Avatar';
 import { THEME } from '../utils/theme';
+import { useLayout } from '../utils/responsive';
 import type { Card } from '../../engine/types';
 import type { HistoryEntry } from './GameHistoryPanel';
 
@@ -27,7 +28,7 @@ function MiniCard({ card }: { card: Card }) {
     }}>
       <Text style={{
         color: isRed ? THEME.cardRed : '#1A1A2E',
-        fontSize: 11,
+        fontSize: 12,
         fontWeight: '500',
         lineHeight: 13,
       }}>
@@ -53,6 +54,7 @@ interface LastMoveBannerProps {
 const MAX_CARDS_SHOWN = 4;
 
 export function LastMoveBanner({ entry }: LastMoveBannerProps) {
+  const layout = useLayout();
   if (!entry) return null;
 
   const actionLabel =
@@ -72,24 +74,31 @@ export function LastMoveBanner({ entry }: LastMoveBannerProps) {
       backgroundColor: 'rgba(13, 27, 42, 0.88)',
       borderBottomWidth: 0.5,
       borderBottomColor: THEME.gold,
-      paddingHorizontal: 16,
-      paddingVertical: 10,
+      // Clear the status bar, and the menu button that floats over the
+      // top-left of the table — content used to run underneath both.
+      paddingTop: layout.insets.top + layout.spacing.sm,
+      paddingBottom: layout.spacing.sm,
+      paddingLeft: layout.insets.left + layout.touchTarget + layout.gutter,
+      paddingRight: layout.insets.right + layout.gutter,
       flexDirection: 'row',
       alignItems: 'center',
-      gap: 10,
+      gap: layout.spacing.sm,
       zIndex: 10,
     }}>
       <Avatar
         avatarId={entry.playerAvatarId}
-        size={32}
+        size={layout.s(30)}
         colourHex={entry.playerColour}
       />
 
-      <Text style={{ color: entry.playerColour, fontSize: 13, fontWeight: '500' }}>
+      <Text
+        style={{ color: entry.playerColour, fontSize: layout.font.small, fontWeight: '600' }}
+        numberOfLines={1}
+      >
         {entry.playerName}
       </Text>
 
-      <Text style={{ color: THEME.textMuted, fontSize: 12 }}>
+      <Text style={{ color: THEME.textMuted, fontSize: layout.font.caption }}>
         {actionLabel}
       </Text>
 

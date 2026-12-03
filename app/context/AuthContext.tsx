@@ -139,12 +139,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       const controller = new AbortController()
       const timeoutId = setTimeout(() => controller.abort(), 10000)
 
+      // abortSignal must be applied before single() — single() narrows the
+      // builder to a PostgrestBuilder, which no longer exposes it.
       const { data, error } = await supabase
         .from('profiles')
         .select('*')
         .eq('id', userId)
-        .single()
         .abortSignal(controller.signal)
+        .single()
 
       clearTimeout(timeoutId)
 

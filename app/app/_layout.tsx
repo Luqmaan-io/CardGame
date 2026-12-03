@@ -9,6 +9,7 @@ import {
   CormorantGaramond_400Regular_Italic,
 } from '@expo-google-fonts/cormorant-garamond';
 import { useSocket } from '../hooks/useSocket';
+import { useOrientationLock } from '../hooks/useOrientationLock';
 import { AuthProvider, useAuth } from '../context/AuthContext';
 import { THEME } from '../utils/theme';
 
@@ -65,6 +66,9 @@ function LoadingScreen() {
 }
 
 export default function RootLayout() {
+  // Phones portrait-only, tablets free to rotate
+  useOrientationLock();
+
   const [fontsLoaded] = useFonts({
     Cormorant_400Regular: CormorantGaramond_400Regular,
     Cormorant_600SemiBold: CormorantGaramond_600SemiBold,
@@ -93,7 +97,7 @@ export default function RootLayout() {
           <Stack.Screen name="profile" options={{ title: 'Profile', headerShown: false }} />
           <Stack.Screen name="challenges" options={{ title: 'Cards', headerShown: false }} />
         </Stack>
-        <LoadingOverlay />
+        <LoadingOverlay fontsLoaded={fontsLoaded} />
       </AuthProvider>
     </GestureHandlerRootView>
   );
@@ -101,9 +105,11 @@ export default function RootLayout() {
 
 // Overlay rendered on top of the Stack while auth is loading.
 // Uses absoluteFillObject so it covers the blank Stack without unmounting it.
-function LoadingOverlay() {
+// Also held while the display font loads, so headings don't visibly reflow
+// from the system fallback to Cormorant a moment after the screen appears.
+function LoadingOverlay({ fontsLoaded }: { fontsLoaded: boolean }) {
   const { isLoading } = useAuth();
-  if (!isLoading) return null;
+  if (!isLoading && fontsLoaded) return null;
   return <LoadingScreen />;
 }
 

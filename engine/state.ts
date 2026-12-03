@@ -5,24 +5,27 @@ import { canWinNextTurn } from './validation';
 import { applyPowerCardEffect } from './effects';
 import { reshuffleDiscard, shuffleDeck } from './deck';
 
+function step(direction: GameState['direction']): number {
+  return direction === 'clockwise' ? 1 : -1;
+}
+
+function seatAfter(index: number, state: GameState): number {
+  const count = state.players.length;
+  if (count === 0) return 0;
+  return ((index + step(state.direction)) % count + count) % count;
+}
+
+/**
+ * The seat immediately after the current player, in the current direction.
+ *
+ * Skips from an 8 are deliberately NOT consumed here. An 8 passes the turn to
+ * the next player with skipsRemaining intact so they can counter with an 8 of
+ * their own (GAME_RULES "8 — Miss a Turn"). A player who cannot or will not
+ * counter resolves it with takeSkip().
+ */
 export function getNextPlayerIndex(state: GameState): number {
-  const { players, currentPlayerIndex, direction, skipsRemaining } = state;
-  const count = players.length;
-  const step = direction === 'clockwise' ? 1 : -1;
-
-  let skipsLeft = skipsRemaining;
-  let idx = currentPlayerIndex;
-
-  // Advance past current player first
-  idx = ((idx + step) % count + count) % count;
-
-  // Apply skips
-  while (skipsLeft > 0) {
-    idx = ((idx + step) % count + count) % count;
-    skipsLeft--;
-  }
-
-  return idx;
+  if (state.players.length === 0) return 0;
+  return seatAfter(state.currentPlayerIndex, state);
 }
 
 export function checkWinCondition(playerId: string, state: GameState): boolean {
@@ -43,7 +46,9 @@ export function checkPlayerFinished(playerId: string, state: GameState): GameSta
   const place = state.placements.length + 1;
   const newPlacements = [...state.placements, { playerId, place }];
   const remainingPlayers = state.players.filter((p) => p.id !== playerId);
-  const scoredState = awardWin(playerId, state);
+  // Only 1st place scores a point — GAME_RULES "Scoring": "No points are
+  // awarded for position — 2nd, 3rd, and 4th place score nothing."
+  const scoredState = place === 1 ? awardWin(playerId, state) : state;
 
   // Only 1 player left — award last place automatically, game over
   if (remainingPlayers.length === 1) {
@@ -69,21 +74,21 @@ export function checkPlayerFinished(playerId: string, state: GameState): GameSta
     };
   }
 
-  // Game continues — remove finished player, recalculate currentPlayerIndex
+  // Game continues — remove the finished player and re-point currentPlayerIndex
+  // at the right *player* (indices shift when the array shrinks).
   const finishedPlayerIndex = state.players.findIndex((p) => p.id === playerId);
-  let newCurrentIndex = state.currentPlayerIndex;
 
-  if (finishedPlayerIndex < state.currentPlayerIndex) {
-    // Finished player was before current in the array — shift index back by 1
-    newCurrentIndex = state.currentPlayerIndex - 1;
-  } else if (finishedPlayerIndex === state.currentPlayerIndex) {
-    // Finished player IS the current player — wrap to next (modulo remaining)
-    newCurrentIndex = state.currentPlayerIndex % (state.players.length - 1);
-  }
-  // If finishedPlayerIndex > currentPlayerIndex — index is unaffected
+  // Which player should hold the turn once the finisher is gone?
+  const nextPlayerId =
+    finishedPlayerIndex === state.currentPlayerIndex
+      // The finisher was the active player — play passes to the following
+      // seat in the current direction.
+      ? state.players[seatAfter(finishedPlayerIndex, state)]?.id
+      // Somebody else finished — the active player keeps the turn.
+      : state.players[state.currentPlayerIndex]?.id;
 
-  // Clamp to valid range
-  newCurrentIndex = Math.max(0, Math.min(newCurrentIndex, remainingPlayers.length - 1));
+  const resolvedIndex = remainingPlayers.findIndex((p) => p.id === nextPlayerId);
+  const newCurrentIndex = resolvedIndex >= 0 ? resolvedIndex : 0;
 
   return {
     ...scoredState,
@@ -92,29 +97,76 @@ export function checkPlayerFinished(playerId: string, state: GameState): GameSta
     winnerId: newPlacements[0]!.playerId,
     currentPlayerIndex: newCurrentIndex,
     currentPlayerHasActed: false,  // reset so the next player can act
+    timerStartedAt: null,
     phase: 'play',
   };
 }
 
 /**
  * Advance the turn to the next player.
- * Resets skipsRemaining, sets phase to 'play', clears currentPlayerHasActed,
- * and clears onCardsDeclarations for the incoming player.
+ * Sets phase to 'play', clears currentPlayerHasActed, and clears
+ * onCardsDeclarations for the incoming player.
+ *
+ * skipsRemaining is PRESERVED: the incoming player is "under skip" and may
+ * counter with an 8, or resolve it with takeSkip().
+ *
+ * missNextTurn (the consecutive-draw penalty) is consumed here: a player who
+ * owes a missed turn is passed over, and the debt is cleared.
  */
 export function advanceTurn(state: GameState): GameState {
-  const nextIndex = getNextPlayerIndex(state);
+  const count = state.players.length;
+  if (count === 0) return state;
+
+  let nextIndex = getNextPlayerIndex(state);
+  let missNextTurn = state.missNextTurn;
+
+  // Consume own-turn skips. Bounded by player count so a state where every
+  // player owes a missed turn cannot loop forever.
+  for (let guard = 0; guard < count; guard++) {
+    const landed = state.players[nextIndex];
+    if (!landed || !missNextTurn.includes(landed.id)) break;
+    missNextTurn = missNextTurn.filter((id) => id !== landed.id);
+    nextIndex = seatAfter(nextIndex, state);
+  }
+
   const nextPlayer = state.players[nextIndex];
   return {
     ...state,
     currentPlayerIndex: nextIndex,
-    skipsRemaining: 0,
     phase: 'play',
     timerStartedAt: null,
     currentPlayerHasActed: false,
+    missNextTurn,
     onCardsDeclarations: nextPlayer
       ? clearOnCardsDeclarationInner(nextPlayer.id, state.onCardsDeclarations)
       : state.onCardsDeclarations,
   };
+}
+
+/**
+ * The current player accepts a pending 8 skip: they miss their go.
+ * Consumes exactly one skip and passes play on. Any remaining skips carry to
+ * the next player, which is how "two 8s = next two players miss" resolves
+ * while still letting each of them counter.
+ *
+ * No card is drawn and the consecutive-draw counter is untouched — a missed
+ * turn is not a draw.
+ */
+export function takeSkip(state: GameState): GameState {
+  if (state.skipsRemaining <= 0) return state;
+  return advanceTurn({
+    ...state,
+    skipsRemaining: state.skipsRemaining - 1,
+    currentPlayerHasActed: true,
+  });
+}
+
+/**
+ * True when the current player is under a pending 8 skip and so may only
+ * play an 8 (or accept the skip via takeSkip).
+ */
+export function isUnderSkip(state: GameState): boolean {
+  return state.skipsRemaining > 0;
 }
 
 /**
@@ -167,7 +219,6 @@ export function drawCard(count: number, state: GameState, isVoluntary: boolean =
     players: updatedPlayers,
     pendingPickup: 0,
     pendingPickupType: null,
-    skipsRemaining: 0,
     phase: 'play',
     currentPlayerHasActed: true,
   };
@@ -178,11 +229,14 @@ export function drawCard(count: number, state: GameState, isVoluntary: boolean =
     const currentCount = (newState.consecutiveDraws[playerId] ?? 0) + 1;
 
     if (currentCount >= 5) {
-      // 5th consecutive voluntary draw — apply a skip and reset counter
+      // 5th consecutive voluntary draw — THIS player misses their own next
+      // turn (GAME_RULES "Consecutive Draw Rule"), then the counter resets.
       newState = {
         ...newState,
         consecutiveDraws: { ...newState.consecutiveDraws, [playerId]: 0 },
-        skipsRemaining: (newState.skipsRemaining ?? 0) + 1,
+        missNextTurn: newState.missNextTurn.includes(playerId)
+          ? newState.missNextTurn
+          : [...newState.missNextTurn, playerId],
       };
     } else {
       newState = {
@@ -275,22 +329,12 @@ export function applyPlay(
       timerStartedAt: null,
       consecutiveDraws: { ...state.consecutiveDraws, [currentPlayer.id]: 0 },
     });
-    // Draw one card as penalty for the solo Queen play
-    queenState = drawCard(1, queenState);
-    // Advance turn
-    const nextIndex = getNextPlayerIndex(queenState);
-    const nextPlayer = queenState.players[nextIndex];
-    return {
-      ...queenState,
-      currentPlayerIndex: nextIndex,
-      skipsRemaining: 0,
-      phase: 'play',
-      currentPlayerHasActed: false,
-      timerStartedAt: Date.now(),
-      onCardsDeclarations: nextPlayer
-        ? clearOnCardsDeclarationInner(nextPlayer.id, queenState.onCardsDeclarations)
-        : queenState.onCardsDeclarations,
-    };
+    // Draw one card as penalty for the solo Queen play. Not a voluntary draw —
+    // it must not count toward the consecutive-draw rule.
+    queenState = drawCard(1, queenState, false);
+    // The solo Queen ends the turn immediately. advanceTurn leaves
+    // timerStartedAt null; the server/host stamps it when it broadcasts.
+    return advanceTurn(queenState);
   }
 
   if (!isValidCombo(cards, state)) {
@@ -424,10 +468,12 @@ export function applyTimeout(state: GameState): GameState {
       };
     }
 
-    // Clamp currentPlayerIndex in case it was at or beyond the removed player
-    const newIndex = state.currentPlayerIndex >= remainingPlayers.length
-      ? 0
-      : state.currentPlayerIndex;
+    // The kicked player held the turn, so play passes to the following seat in
+    // the current direction. Resolve by player id — array indices shift when
+    // the player is removed.
+    const nextPlayerId = state.players[seatAfter(state.currentPlayerIndex, state)]?.id;
+    const resolvedIndex = remainingPlayers.findIndex((p) => p.id === nextPlayerId);
+    const newIndex = resolvedIndex >= 0 ? resolvedIndex : 0;
 
     const nextPlayer = remainingPlayers[newIndex];
 
@@ -439,11 +485,24 @@ export function applyTimeout(state: GameState): GameState {
       phase: 'play',
       timerStartedAt: null,
       timeoutStrikes: kickedStrikes,
+      // A pending 8 skip dies with the kicked player's turn.
+      skipsRemaining: 0,
       currentPlayerHasActed: false,
+      missNextTurn: state.missNextTurn.filter((id) => id !== playerId),
       onCardsDeclarations: nextPlayer
         ? clearOnCardsDeclarationInner(nextPlayer.id, state.onCardsDeclarations)
         : state.onCardsDeclarations,
     };
+  }
+
+  // Under a pending 8 skip the player's only legal move was to counter with an
+  // 8. Letting the clock run out forfeits that chance: they miss the go and
+  // take the strike, but draw nothing — a missed turn is not a draw.
+  if (state.skipsRemaining > 0) {
+    return takeSkip({
+      ...state,
+      timeoutStrikes: { ...state.timeoutStrikes, [playerId]: newStrikes },
+    });
   }
 
   // Strike 1 or 2 — draw one card, advance turn immediately (bypass declaration window)

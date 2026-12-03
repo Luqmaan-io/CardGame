@@ -119,13 +119,13 @@ const styles = StyleSheet.create({
   },
   playerName: {
     color: THEME.textPrimary,
-    fontSize: 9,
+    fontSize: 12,
     fontWeight: '700',
     flex: 1,
   },
   actionLabel: {
     color: THEME.textMuted,
-    fontSize: 9,
+    fontSize: 12,
   },
   cardsRow: {
     flexDirection: 'row',
@@ -146,12 +146,12 @@ const styles = StyleSheet.create({
     paddingTop: 1,
   },
   miniRank: {
-    fontSize: 8,
+    fontSize: 12,
     fontWeight: '800',
     lineHeight: 10,
   },
   miniSuit: {
-    fontSize: 8,
+    fontSize: 12,
     lineHeight: 10,
   },
 });

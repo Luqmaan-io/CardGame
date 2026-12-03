@@ -1,0 +1,57 @@
+name: CI
+
+# Run on every pull request, and on pushes to main so the default branch is
+# always known-good. Without this, nothing verified the engine tests or the
+# typechecks before a merge.
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+# A new push to the same branch cancels the run still in flight for it —
+# there is no point finishing a run for a commit that has been superseded.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    name: Tests and typecheck
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Check out the branch
+        uses: actions/checkout@v4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          # Cache the npm download cache, keyed on both lockfiles. The repo has
+          # two separate dependency trees: the engine/server at the root and
+          # the Expo app under app/.
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            app/package-lock.json
+
+      # npm ci installs exactly what the lockfile pins and fails if
+      # package.json and the lockfile disagree, which npm install would
+      # quietly paper over.
+      - name: Install root dependencies
+        run: npm ci
+
+      - name: Install app dependencies
+        run: npm ci
+        working-directory: app
+
+      - name: Engine tests
+        run: npm test
+
+      - name: Typecheck engine and server
+        run: npx tsc --project tsconfig.server.json --noEmit
+
+      - name: Typecheck app
+        run: npx tsc --noEmit
+        working-directory: app

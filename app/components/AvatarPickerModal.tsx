@@ -151,7 +151,7 @@ const styles = StyleSheet.create({
   },
   checkText: {
     color: '#ffffff',
-    fontSize: 10,
+    fontSize: 12,
     fontWeight: '900',
   },
   unselectedRing: {

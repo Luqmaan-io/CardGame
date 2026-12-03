@@ -6,8 +6,6 @@ import type { Card as CardType, Suit } from '../../engine/types';
 // ─── Constants ────────────────────────────────────────────────────────────────
 
 const FAN_SIZE = 4;
-const CARD_W = 68;
-const CARD_H = 99;
 
 const SUIT_SYMBOLS: Record<Suit, string> = {
   hearts: '♥',
@@ -24,11 +22,24 @@ const RED_SUITS = new Set<Suit>(['hearts', 'diamonds']);
 interface DiscardPileProps {
   discard: CardType[];
   activeSuit: Suit | null;
+  /** Card size, resolved from the table size by the parent. */
+  cardWidth: number;
+  cardHeight: number;
 }
 
 // ─── Component ────────────────────────────────────────────────────────────────
 
-export function DiscardPile({ discard, activeSuit }: DiscardPileProps) {
+export function DiscardPile({
+  discard,
+  activeSuit,
+  cardWidth,
+  cardHeight,
+}: DiscardPileProps) {
+  // Depth offset between stacked cards, and how far the suit pill floats above
+  const stackStep = Math.max(1, cardHeight * 0.015);
+  const pillOffset = cardHeight * 0.38;
+  const pillFontSize = Math.max(14, Math.round(cardHeight * 0.2));
+
   function getCardKey(card: CardType) {
     return `${card.rank}_${card.suit}`;
   }
@@ -75,8 +86,15 @@ export function DiscardPile({ discard, activeSuit }: DiscardPileProps) {
   // ── Render ────────────────────────────────────────────────────────────────────
 
   return (
-    <View style={styles.container}>
-      {discard.length === 0 && <View style={styles.emptyPile} />}
+    <View style={[styles.container, { width: cardWidth, height: cardHeight + stackStep * FAN_SIZE }]}>
+      {discard.length === 0 && (
+        <View
+          style={[
+            styles.emptyPile,
+            { width: cardWidth, height: cardHeight, borderRadius: cardHeight * 0.07 },
+          ]}
+        />
+      )}
 
       {/* Render bottom-to-top so top card is drawn last (highest z) */}
       {/* Each card sits 1.5px lower than the one above it — just enough depth to show the stack */}
@@ -97,7 +115,7 @@ export function DiscardPile({ discard, activeSuit }: DiscardPileProps) {
                 },
               ]}
             >
-              <Card card={card} width={CARD_W} height={CARD_H} />
+              <Card card={card} width={cardWidth} height={cardHeight} />
             </Animated.View>
           );
         }
@@ -108,25 +126,29 @@ export function DiscardPile({ discard, activeSuit }: DiscardPileProps) {
             style={[
               styles.cardSlot,
               {
-                top: stackIdx * 1.5,
+                top: stackIdx * stackStep,
                 zIndex: FAN_SIZE - stackIdx,
               },
             ]}
           >
-            <Card card={card} width={CARD_W} height={CARD_H} />
+            <Card card={card} width={cardWidth} height={cardHeight} />
           </View>
         );
       })}
 
       {/* Active suit pill — floats above the fan, centred */}
       <Animated.View
-        style={[styles.suitPillWrapper, { opacity: suitOpacity }]}
+        style={[
+          styles.suitPillWrapper,
+          { opacity: suitOpacity, top: -pillOffset, left: -cardWidth * 0.3, right: -cardWidth * 0.3 },
+        ]}
         pointerEvents="none"
       >
         <View style={styles.suitPill}>
           <Text
             style={[
               styles.suitSymbol,
+              { fontSize: pillFontSize },
               activeSuit && RED_SUITS.has(activeSuit) ? styles.redSuit : styles.darkSuit,
             ]}
           >
@@ -142,26 +164,19 @@ export function DiscardPile({ discard, activeSuit }: DiscardPileProps) {
 
 const styles = StyleSheet.create({
   container: {
-    width: CARD_W,
-    height: CARD_H + 6,  // 6px for stack depth offset
+    // Size comes from props — see pileCardMetrics in utils/responsive
     position: 'relative',
   },
   cardSlot: {
     position: 'absolute',
   },
   emptyPile: {
-    width: CARD_W,
-    height: CARD_H,
-    borderRadius: 8,
     borderWidth: 2,
     borderColor: 'rgba(255,255,255,0.25)',
     borderStyle: 'dashed',
   },
   suitPillWrapper: {
     position: 'absolute',
-    top: -38,
-    left: -20,
-    right: -20,
     alignItems: 'center',
   },
   suitPill: {
@@ -171,7 +186,6 @@ const styles = StyleSheet.create({
     paddingVertical: 4,
   },
   suitSymbol: {
-    fontSize: 20,
     fontWeight: '700',
   },
   redSuit: {

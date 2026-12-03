@@ -4,11 +4,13 @@ import {
   Text,
   TouchableOpacity,
   StyleSheet,
-  SafeAreaView,
   FlatList,
   RefreshControl,
   ActivityIndicator,
-} from 'react-native'
+} from 'react-native';
+// safe-area-context, not react-native: the latter's SafeAreaView is an
+// iOS-only no-op, so Android and web would render under the status bar.
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router'
 import { useAuth } from '../context/AuthContext'
 import Avatar from '../components/Avatar'
@@ -256,19 +258,20 @@ const styles = StyleSheet.create({
   tabPillActive: { backgroundColor: THEME.surfaceBackground, borderColor: THEME.gold },
   tabPillText: { fontSize: 13, fontWeight: '600', color: THEME.textMuted },
   tabPillTextActive: { color: THEME.gold },
-  listContent: { paddingHorizontal: 16, paddingBottom: 40, gap: 8 },
+  // Tablets: keep rows to a readable measure rather than stretching them.
+  listContent: { paddingHorizontal: 16, paddingBottom: 40, gap: 8, maxWidth: 600, alignSelf: 'center', width: '100%' },
   row: { flexDirection: 'row', alignItems: 'center', backgroundColor: THEME.cardBackground, borderRadius: 12, padding: 12, gap: 10, borderWidth: 1, borderColor: 'rgba(201,168,76,0.15)' },
   rowTop3: { borderWidth: 1.5 },
   rankNum: { width: 28, fontSize: 15, fontWeight: '700', textAlign: 'center', color: THEME.textMuted },
   entryInfo: { flex: 1, gap: 2 },
   nameRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   entryName: { fontSize: 15, fontWeight: '700', flex: 1 },
-  entryMeta: { fontSize: 11, color: THEME.textMuted },
+  entryMeta: { fontSize: 12, color: THEME.textMuted },
   streakBadge: { backgroundColor: 'rgba(239,159,39,0.15)', borderRadius: 8, paddingHorizontal: 6, paddingVertical: 2 },
-  streakText: { fontSize: 11, color: THEME.warning, fontWeight: '700' },
+  streakText: { fontSize: 12, color: THEME.warning, fontWeight: '700' },
   winsCol: { alignItems: 'center', minWidth: 40 },
   winsNum: { fontSize: 20, fontWeight: '800' },
-  winsLabel: { fontSize: 10, color: THEME.textMuted, fontWeight: '600' },
+  winsLabel: { fontSize: 12, color: THEME.textMuted, fontWeight: '600' },
   skeletonRank: { width: 28, height: 28, borderRadius: 14, backgroundColor: THEME.surfaceBackground },
   skeletonAvatar: { width: 44, height: 44, borderRadius: 22, backgroundColor: THEME.surfaceBackground },
   skeletonInfo: { flex: 1, gap: 6 },

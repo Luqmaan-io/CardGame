@@ -4,12 +4,14 @@ import {
   Text,
   TouchableOpacity,
   StyleSheet,
-  SafeAreaView,
   ScrollView,
   Platform,
   TextInput,
   Share,
-} from 'react-native'
+} from 'react-native';
+// safe-area-context, not react-native: the latter's SafeAreaView is an
+// iOS-only no-op, so Android and web would render under the status bar.
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router'
 import { useAuth } from '../context/AuthContext'
 import { supabase } from '../lib/supabase'
@@ -620,7 +622,8 @@ const styles = StyleSheet.create({
   backBtn: { padding: 12 },
   backBtnText: { color: THEME.gold, fontSize: 15 },
 
-  scroll: { paddingHorizontal: 20, paddingBottom: 56 },
+  // Tablets: keep content to a readable measure rather than stretching it.
+  scroll: { paddingHorizontal: 20, paddingBottom: 56, maxWidth: 600, alignSelf: 'center', width: '100%' },
 
   // ── Identity ─────────────────────────────────────────────────────────────
   identitySection: { alignItems: 'center', gap: 12, paddingVertical: 20 },
@@ -669,7 +672,7 @@ const styles = StyleSheet.create({
 
   // ── Section titles ────────────────────────────────────────────────────────
   sectionTitle: {
-    fontSize: 11,
+    fontSize: 12,
     fontWeight: '600',
     color: THEME.textMuted,
     textTransform: 'uppercase',
@@ -692,7 +695,7 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
   },
   statValue: { fontSize: 24, fontWeight: '500' },
-  statLabel: { fontSize: 11, color: THEME.textMuted, marginTop: 4 },
+  statLabel: { fontSize: 12, color: THEME.textMuted, marginTop: 4 },
 
   // ── Recent form ───────────────────────────────────────────────────────────
   recentFormRow: {
@@ -726,7 +729,7 @@ const styles = StyleSheet.create({
   },
   rivalCardEmptyGreen: { borderColor: 'rgba(93,202,165,0.15)' },
   rivalInfo: { gap: 2, flex: 1 },
-  rivalRole: { fontSize: 11, fontWeight: '600', color: THEME.danger, textTransform: 'uppercase', letterSpacing: 1 },
+  rivalRole: { fontSize: 12, fontWeight: '600', color: THEME.danger, textTransform: 'uppercase', letterSpacing: 1 },
   rivalName: { fontSize: 18, fontWeight: '700' },
   rivalCount: { fontSize: 12, color: THEME.textMuted },
   rivalEmptyText: { color: THEME.textMuted, fontSize: 14 },

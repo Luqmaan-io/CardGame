@@ -1,4 +1,5 @@
 import { supabase } from './supabase'
+import { firstRelated } from './supabaseRelations'
 
 export type FriendProfile = {
   id: string
@@ -131,7 +132,7 @@ export async function getFriends(userId: string): Promise<{
 
   for (const f of friendships) {
     const isRequester = f.requester_id === userId
-    const otherProfile = (isRequester ? f.addressee : f.requester) as RawProfile | null
+    const otherProfile = firstRelated<RawProfile>(isRequester ? f.addressee : f.requester)
 
     if (!otherProfile) continue
 

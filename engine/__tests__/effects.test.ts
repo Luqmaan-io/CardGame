@@ -22,6 +22,7 @@ function makeState(overrides: Partial<GameState> = {}): GameState {
     currentPlayerHasActed: false,
     placements: [],
     consecutiveDraws: {},
+    missNextTurn: [],
     ...overrides,
   };
 }
@@ -153,6 +154,7 @@ function makePlayState(hand: Card[], topDiscard: Card, overrides: Partial<GameSt
     currentPlayerHasActed: false,
     placements: [],
     consecutiveDraws: {},
+    missNextTurn: [],
     ...overrides,
   };
 }

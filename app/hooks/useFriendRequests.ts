@@ -47,9 +47,15 @@ export function useFriendRequests(userId: string | undefined) {
       .select('id', { count: 'exact', head: true })
       .eq('addressee_id', userId)
       .eq('status', 'pending')
-      .then(({ count }) => {
-        if (count != null) setFriendRequestCount(count)
-      })
+      .then(
+        ({ count }) => {
+          if (count != null) setFriendRequestCount(count)
+        },
+        () => {
+          // Offline or the request failed — leave the badge at its last value
+          // rather than surfacing an unhandled rejection.
+        }
+      )
   }, [userId])
 
   // Subscribe to new INSERT events on friendships where we are the addressee
@@ -109,14 +115,26 @@ export function useFriendRequests(userId: string | undefined) {
         }
       )
 
+    // Removing a channel emits another status change, which calls this callback
+    // again — without a guard that recurses until the stack overflows, taking
+    // the whole screen down with "Maximum call stack size exceeded".
+    let removed = false
+    const removeOnce = () => {
+      if (removed) return
+      removed = true
+      supabase.removeChannel(channel)
+    }
+
     // Subscribe AFTER all callbacks are registered
-    channel.subscribe((_status) => {
-      if (!active) supabase.removeChannel(channel)
+    channel.subscribe(() => {
+      // Only relevant if the effect was torn down before the subscription
+      // settled; the cleanup below handles the normal case.
+      if (!active) removeOnce()
     })
 
     return () => {
       active = false
-      supabase.removeChannel(channel)
+      removeOnce()
     }
   }, [userId])
 

@@ -1,7 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useRouter } from 'expo-router';
 import { createDeck, shuffleDeck, dealCards } from '../../engine/deck';
-import { applyPlay, advanceTurn, drawCard as engineDrawCard, declareOnCards as engineDeclareOnCards, applyTimeout } from '../../engine/state';
+import {
+  applyPlay,
+  advanceTurn,
+  drawCard as engineDrawCard,
+  declareOnCards as engineDeclareOnCards,
+  applyTimeout,
+  takeSkip as engineTakeSkip,
+  isUnderSkip,
+} from '../../engine/state';
 import { pickAIMove } from '../../engine/ai';
 import { isValidCombo } from '../../engine/validation';
 import { assignRandomColour } from '../../shared/colours';
@@ -111,6 +119,7 @@ export function useLocalGame() {
       currentPlayerHasActed: false,
       placements: [],
       consecutiveDraws: {},
+      missNextTurn: [],
     };
 
     stateRef.current = initialState;
@@ -163,8 +172,20 @@ export function useLocalGame() {
       const move = pickAIMove(currentState);
 
       if (move === 'draw') {
+        if (isUnderSkip(currentState)) {
+          // Skipped with no 8 to counter — miss the go, don't draw.
+          // takeSkip already advances the turn.
+          const skipped = engineTakeSkip(currentState);
+          stateRef.current = skipped;
+          setGameState(skipped);
+          setIsAIThinking(false);
+          aiRunningRef.current = false;
+          runGameLoopRef.current(skipped);
+          return;
+        }
         const drawCount = currentState.pendingPickup > 0 ? currentState.pendingPickup : 1;
-        actedState = engineDrawCard(drawCount, currentState);
+        const isVoluntary = drawCount === 1 && currentState.pendingPickup === 0;
+        actedState = engineDrawCard(drawCount, currentState, isVoluntary);
       } else {
         const cards = move as Card[];
         lastAIPlayCardsRef.current = cards; // preserve submission order for history banner
@@ -178,7 +199,8 @@ export function useLocalGame() {
     } catch {
       // Fallback: if something goes wrong, just draw
       const drawCount = currentState.pendingPickup > 0 ? currentState.pendingPickup : 1;
-      actedState = engineDrawCard(drawCount, currentState);
+      const isVoluntary = drawCount === 1 && currentState.pendingPickup === 0;
+      actedState = engineDrawCard(drawCount, currentState, isVoluntary);
     }
 
     // AI never declares — advance turn immediately
@@ -275,6 +297,19 @@ export function useLocalGame() {
     // Stay on player's turn — wait for humanEndTurn or humanDeclareOnCards
   }, []);
 
+  // The human accepts a pending 8 skip — they miss their go, no card drawn.
+  const humanTakeSkip = useCallback(() => {
+    const state = stateRef.current;
+    if (!state || !isUnderSkip(state)) return;
+    const currentPlayer = state.players[state.currentPlayerIndex];
+    if (currentPlayer?.id !== myPlayerId) return;
+
+    const newState = engineTakeSkip(state);
+    stateRef.current = newState;
+    setGameState(newState);
+    runGameLoopRef.current(newState);
+  }, []);
+
   const humanEndTurn = useCallback(() => {
     const state = stateRef.current;
     if (!state || !state.currentPlayerHasActed) return;
@@ -346,6 +381,7 @@ export function useLocalGame() {
     startLocalGame,
     humanPlay,
     humanDraw,
+    humanTakeSkip,
     humanEndTurn,
     humanDeclareOnCards,
     humanApplyTimeout,

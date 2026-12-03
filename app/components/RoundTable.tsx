@@ -5,7 +5,6 @@ import {
   TouchableOpacity,
   StyleSheet,
   Animated,
-  useWindowDimensions,
   ViewStyle,
 } from 'react-native';
 import { CardBack } from './Card';
@@ -15,6 +14,13 @@ import { TurnTimer } from './TurnTimer';
 import Avatar from './Avatar';
 import { ChatButton } from './ChatButton';
 import { THEME } from '../utils/theme';
+import {
+  handCardMetrics,
+  handHeight,
+  pileCardMetrics,
+  useLayout,
+  type Layout,
+} from '../utils/responsive';
 import type { GameState, Card as CardType } from '../../engine/types';
 
 // ─── Table coordinate space ────────────────────────────────────────────────────
@@ -98,6 +104,10 @@ interface RoundTableProps {
   onSendChat?: (messageId: string, messageText: string) => void;
   // Multi-perspective foundation — defaults to 'bottom'
   viewAngle?: ViewAngle;
+  /** True when the current player is under a pending 8 skip. */
+  underSkip?: boolean;
+  /** Accept the skip and miss this go. */
+  onTakeSkip?: () => void;
 }
 
 // ─── Geometry helpers ─────────────────────────────────────────────────────────
@@ -138,27 +148,36 @@ function getPerspectiveTransform(viewAngle: ViewAngle): ViewStyle['transform'] {
   }
 }
 
-// Pile card dimensions — declared here so DrawPileView and the pile position
-// constants (below) both reference the same values.
-const CARD_W = 68
-const CARD_H = 99
-
 // ─── DrawPileView ─────────────────────────────────────────────────────────────
 
 function DrawPileView({
   count,
   onPress,
+  cardWidth,
+  cardHeight,
+  badgeFontSize,
 }: {
   count: number;
   onPress?: () => void;
+  cardWidth: number;
+  cardHeight: number;
+  badgeFontSize: number;
 }) {
+  const stackStyle = {
+    width: cardWidth,
+    height: cardHeight,
+    borderRadius: cardHeight * 0.07,
+  };
+  const badgeSize = badgeFontSize * 1.9;
+
   const inner = (
     <View style={drawStyles.outer}>
       {count > 2 && (
         <View
           style={[
             drawStyles.stackBehind,
-            { bottom: -5, left: -4, transform: [{ rotate: '4deg' }] },
+            stackStyle,
+            { bottom: -cardHeight * 0.05, left: -cardWidth * 0.06, transform: [{ rotate: '4deg' }] },
           ]}
         />
       )}
@@ -166,13 +185,25 @@ function DrawPileView({
         <View
           style={[
             drawStyles.stackBehind,
-            { bottom: -2.5, left: -2, transform: [{ rotate: '2deg' }] },
+            stackStyle,
+            { bottom: -cardHeight * 0.025, left: -cardWidth * 0.03, transform: [{ rotate: '2deg' }] },
           ]}
         />
       )}
-      <CardBack width={CARD_W} height={CARD_H} />
-      <View style={drawStyles.countBadge}>
-        <Text style={drawStyles.countText}>{count}</Text>
+      <CardBack width={cardWidth} height={cardHeight} />
+      <View
+        style={[
+          drawStyles.countBadge,
+          {
+            top: -badgeSize * 0.4,
+            right: -badgeSize * 0.4,
+            minWidth: badgeSize,
+            height: badgeSize,
+            borderRadius: badgeSize / 2,
+          },
+        ]}
+      >
+        <Text style={[drawStyles.countText, { fontSize: badgeFontSize }]}>{count}</Text>
       </View>
     </View>
   );
@@ -193,27 +224,19 @@ const drawStyles = StyleSheet.create({
   },
   stackBehind: {
     position: 'absolute',
-    width: CARD_W,
-    height: CARD_H,
-    borderRadius: 4,
     backgroundColor: THEME.cardBack,
     borderWidth: 1,
     borderColor: THEME.goldDark,
   },
   countBadge: {
     position: 'absolute',
-    top: -8,
-    right: -8,
     backgroundColor: THEME.gold,
-    borderRadius: 10,
-    paddingHorizontal: 5,
-    paddingVertical: 1,
-    minWidth: 20,
+    paddingHorizontal: 4,
     alignItems: 'center',
+    justifyContent: 'center',
   },
   countText: {
     color: THEME.appBackground,
-    fontSize: 9,
     fontWeight: '800',
   },
 });
@@ -223,7 +246,10 @@ const drawStyles = StyleSheet.create({
 // ─── opponentHandFan ─────────────────────────────────────────────────────────
 // Returns an array of { rotate, translateX, translateY } for each card in the fan.
 // Cards fan outward left-to-right relative to the slot (before table rotation).
-function opponentHandFan(count: number): Array<{ rotate: string; translateX: number; translateY: number }> {
+function opponentHandFan(
+  count: number,
+  arcRadius: number
+): Array<{ rotate: string; translateX: number; translateY: number }> {
   const clampedCount = Math.min(count, 8);
   if (clampedCount === 0) return [];
   const totalSpread = Math.min(clampedCount * 7, 50); // degrees
@@ -232,7 +258,6 @@ function opponentHandFan(count: number): Array<{ rotate: string; translateX: num
   return Array.from({ length: clampedCount }, (_, i) => {
     const angle = startAngle + i * step;
     const rad = (angle * Math.PI) / 180;
-    const arcRadius = 28;
     return {
       rotate: `${angle}deg`,
       translateX: arcRadius * Math.sin(rad),
@@ -252,6 +277,24 @@ interface OpponentSlotViewProps {
   backDesignId?: string;
   visibleCardCount?: number;
   isFlashing?: boolean;
+  /**
+   * Sizes in TABLE units. The seat is rendered inside the scaled table layer,
+   * so these are pre-divided by the table scale to land at a readable size on
+   * screen — see seatMetrics() in RoundTable.
+   */
+  metrics: SeatMetrics;
+}
+
+export interface SeatMetrics {
+  width: number;
+  avatarSize: number;
+  nameFontSize: number;
+  countFontSize: number;
+  badgeHeight: number;
+  cardWidth: number;
+  cardHeight: number;
+  fanRadius: number;
+  gap: number;
 }
 
 function OpponentSlotView({
@@ -264,6 +307,7 @@ function OpponentSlotView({
   backDesignId = 'back_00',
   visibleCardCount,
   isFlashing = false,
+  metrics,
 }: OpponentSlotViewProps) {
   const liftAnim = useRef(new Animated.Value(0)).current;
   const loopRef = useRef<Animated.CompositeAnimation | null>(null);
@@ -290,7 +334,7 @@ function OpponentSlotView({
       const loop = Animated.loop(
         Animated.sequence([
           Animated.delay(900),
-          Animated.timing(liftAnim, { toValue: -6, duration: 300, useNativeDriver: false }),
+          Animated.timing(liftAnim, { toValue: -metrics.cardHeight * 0.2, duration: 300, useNativeDriver: false }),
           Animated.timing(liftAnim, { toValue: 0, duration: 300, useNativeDriver: false }),
           Animated.delay(1400),
         ])
@@ -305,7 +349,7 @@ function OpponentSlotView({
   }, [isCurrentTurn, hand.length]);
 
   const effectiveCount = visibleCardCount !== undefined ? visibleCardCount : hand.length;
-  const fanCards = opponentHandFan(effectiveCount);
+  const fanCards = opponentHandFan(effectiveCount, metrics.fanRadius);
 
   const flashBorderColor = flashAnim.interpolate({
     inputRange: [0, 1],
@@ -313,7 +357,7 @@ function OpponentSlotView({
   });
 
   return (
-    <View style={oppStyles.slot}>
+    <View style={[oppStyles.slot, { width: metrics.width, gap: metrics.gap }]}>
       {/* Active turn: gold ring */}
       {isCurrentTurn && (
         <View style={[oppStyles.turnRing, { borderColor: THEME.gold }]} />
@@ -321,20 +365,38 @@ function OpponentSlotView({
 
       <Avatar
         avatarId={avatarId}
-        size={40}
+        size={metrics.avatarSize}
         colourHex={colourHex}
         showRing={isCurrentTurn}
       />
 
       <Text
-        style={[oppStyles.name, { color: colourHex }]}
+        style={[
+          oppStyles.name,
+          {
+            color: colourHex,
+            fontSize: metrics.nameFontSize,
+            lineHeight: metrics.nameFontSize * 1.25,
+            maxWidth: metrics.width,
+          },
+        ]}
         numberOfLines={1}
       >
         {name}
       </Text>
 
       {/* Face-down card fan */}
-      <Animated.View style={[oppStyles.cardFan, isCurrentTurn && { transform: [{ translateY: liftAnim }] }]}>
+      <Animated.View
+        style={[
+          oppStyles.cardFan,
+          {
+            width: metrics.cardWidth * 2,
+            height: metrics.cardHeight * 1.2,
+            marginTop: metrics.gap,
+          },
+          isCurrentTurn && { transform: [{ translateY: liftAnim }] },
+        ]}
+      >
         {fanCards.map((f, i) => (
           <View
             key={i}
@@ -347,7 +409,11 @@ function OpponentSlotView({
               ],
             }}
           >
-            <CardBack width={22} height={32} backDesignId={backDesignId} />
+            <CardBack
+              width={metrics.cardWidth}
+              height={metrics.cardHeight}
+              backDesignId={backDesignId}
+            />
           </View>
         ))}
       </Animated.View>
@@ -361,15 +427,24 @@ function OpponentSlotView({
       <Animated.View
         style={[
           oppStyles.countBadge,
-          { backgroundColor: colourHex },
+          {
+            backgroundColor: colourHex,
+            height: metrics.badgeHeight,
+            minWidth: metrics.badgeHeight,
+            borderRadius: metrics.badgeHeight / 2,
+            paddingHorizontal: metrics.badgeHeight * 0.3,
+            marginTop: metrics.gap,
+          },
           isFlashing && { borderColor: flashBorderColor, borderWidth: 1.5 },
         ]}
       >
-        <Text style={oppStyles.countText}>{effectiveCount}</Text>
+        <Text style={[oppStyles.countText, { fontSize: metrics.countFontSize }]}>
+          {effectiveCount}
+        </Text>
       </Animated.View>
 
       {hasOnCardsDeclaration && (
-        <Text style={oppStyles.onCards}>On cards!</Text>
+        <Text style={[oppStyles.onCards, { fontSize: metrics.nameFontSize }]}>On cards!</Text>
       )}
     </View>
   );
@@ -377,9 +452,7 @@ function OpponentSlotView({
 
 const oppStyles = StyleSheet.create({
   slot: {
-    width: 76,
     alignItems: 'center',
-    gap: 2,
   },
   turnRing: {
     position: 'absolute',
@@ -391,16 +464,11 @@ const oppStyles = StyleSheet.create({
     borderWidth: 2,
   },
   name: {
-    fontSize: 10,
     fontWeight: '600',
-    maxWidth: 72,
     textAlign: 'center',
   },
   cardFan: {
     position: 'relative',
-    width: 50,
-    height: 38,
-    marginTop: 2,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -416,24 +484,15 @@ const oppStyles = StyleSheet.create({
     opacity: 0.7,
   },
   countBadge: {
-    borderRadius: 12,
-    paddingHorizontal: 8,
-    paddingVertical: 1,
-    marginTop: 4,
-    minWidth: 24,
-    height: 24,
     alignItems: 'center',
     justifyContent: 'center',
   },
   countText: {
     color: '#fff',
-    fontSize: 13,
-    fontWeight: '500',
-    lineHeight: 16,
+    fontWeight: '700',
   },
   onCards: {
     color: THEME.gold,
-    fontSize: 9,
     fontWeight: '700',
   },
 });
@@ -524,24 +583,107 @@ function FloatingReactionView({ emoji, startX, startY }: { emoji: string; startX
 
 // ─── RoundTable ────────────────────────────────────────────────────────────────
 
-const HAND_AREA_HEIGHT = 160;
-const ACTION_ZONE_HEIGHT = 140;
-
 const SUIT_SYMBOLS: Record<string, string> = {
   hearts: '♥', diamonds: '♦', clubs: '♣', spades: '♠',
 };
 
-// Pile dimensions in table coordinate space (fixed, screen-independent)
-// CARD_W and CARD_H are declared above DrawPileView so drawStyles can reference them.
-const PILE_GAP = 20
-const PILES_TOTAL_WIDTH = CARD_W * 2 + PILE_GAP
-const DISCARD_X = TABLE_CENTRE - PILES_TOTAL_WIDTH / 2
-const DISCARD_Y = TABLE_CENTRE - CARD_H / 2
-const DRAW_X = TABLE_CENTRE - PILES_TOTAL_WIDTH / 2 + CARD_W + PILE_GAP
-const DRAW_Y = TABLE_CENTRE - CARD_H / 2
-
 // Slot placement radius — keeps slots on the visible table rim
 const SLOT_RADIUS = TABLE_RADIUS * 0.88   // ≈ 246
+
+// ─── Table geometry ───────────────────────────────────────────────────────────
+
+interface TableGeometry {
+  /** Table diameter in screen pixels. */
+  screenSize: number;
+  screenX: number;
+  screenY: number;
+  /** 600-unit table space -> screen pixels. */
+  scale: number;
+  /** Screen pixels -> table units. Use for anything that must stay legible. */
+  u: (screenPx: number) => number;
+  /** Height reserved for the hand fan. */
+  handAreaHeight: number;
+  /** Height reserved for the timer and action buttons. */
+  actionZoneHeight: number;
+  handCard: { width: number; height: number };
+  pileCard: { width: number; height: number };
+}
+
+/**
+ * Fit the table into the space actually left over once the hand, the action
+ * zone and the system insets have taken their share.
+ *
+ * The old version sized the table from screen width alone (88%) and pinned it
+ * 12% from the top, so on a short screen the hand overlapped the felt and on a
+ * tablet the table floated in the middle of an empty board.
+ */
+function computeTableGeometry(layout: Layout, handCardCount: number): TableGeometry {
+  const handCard = handCardMetrics(layout, handCardCount);
+  const handAreaHeight = handHeight(layout, handCard.height);
+  // Timer + buttons. Landscape is height-starved, so the zone tightens up.
+  const actionZoneHeight = layout.isLandscape ? layout.sd(104) : layout.sd(124);
+
+  const verticalBudget = Math.max(
+    layout.s(180),
+    layout.safeHeight - handAreaHeight - actionZoneHeight
+  );
+
+  // Tablets leave a margin so the table doesn't run edge to edge
+  const widthFraction = layout.isTablet ? 0.78 : 0.96;
+  const maxByWidth = layout.safeWidth * widthFraction;
+
+  // The rotateX tilt pushes the near (bottom) edge of the felt below the
+  // wrapper's own box, so the table occupies more height than its diameter.
+  // Without this allowance the felt rendered on top of the hand.
+  const PERSPECTIVE_ALLOWANCE = 1.2;
+
+  const screenSize = Math.max(
+    layout.safeWidth * 0.45,
+    Math.min(maxByWidth, verticalBudget / PERSPECTIVE_ALLOWANCE)
+  );
+
+  const scale = screenSize / TABLE_SIZE;
+
+  return {
+    screenSize,
+    screenX: layout.insets.left + (layout.safeWidth - screenSize) / 2,
+    // Sit the table in its own budget, biased upward so the slack falls
+    // between the felt and the hand rather than under the status bar.
+    screenY:
+      layout.insets.top +
+      Math.max(0, (verticalBudget - screenSize * PERSPECTIVE_ALLOWANCE) * 0.4),
+    scale,
+    u: (screenPx: number) => screenPx / scale,
+    handAreaHeight,
+    actionZoneHeight,
+    handCard,
+    pileCard: pileCardMetrics(screenSize),
+  };
+}
+
+/**
+ * Seat sizes, in table units, that land at a readable size on screen.
+ *
+ * Seats live inside the scaled table layer, so a literal `fontSize: 10` here
+ * would render at 10 * scale — about 6px on a phone. Everything textual is
+ * therefore expressed via geo.u().
+ */
+function seatMetrics(layout: Layout, geo: TableGeometry): SeatMetrics {
+  const u = geo.u;
+  const avatar = layout.isTablet ? 48 : 38;
+  const cardW = layout.isTablet ? 26 : 22;
+  return {
+    width: u(layout.isTablet ? 96 : 78),
+    avatarSize: u(avatar),
+    nameFontSize: u(layout.font.caption),
+    countFontSize: u(layout.font.small),
+    badgeHeight: u(layout.isTablet ? 26 : 22),
+    cardWidth: u(cardW),
+    cardHeight: u(cardW * 1.45),
+    fanRadius: u(28),
+    gap: u(3),
+  };
+}
 
 export function RoundTable({
   gameState,
@@ -581,8 +723,10 @@ export function RoundTable({
   chatMessages = {},
   onSendChat,
   viewAngle = 'bottom',
+  underSkip = false,
+  onTakeSkip,
 }: RoundTableProps) {
-  const { width: screenWidth, height: screenHeight } = useWindowDimensions();
+  const layout = useLayout();
 
   // ── Reaction picker ──────────────────────────────────────────────────────────
   const [showReactionPicker, setShowReactionPicker] = useState(false);
@@ -604,21 +748,24 @@ export function RoundTable({
   const myIndex = players.findIndex((p) => p.id === myPlayerId);
 
   // ── Screen geometry — where the table wrapper sits on screen ─────────────────
-  const isSmallScreen = screenWidth < 768
+  const geo = computeTableGeometry(layout, myPlayer?.hand.length ?? 7);
+  const seat = seatMetrics(layout, geo);
 
-  // Table appears at 88% screen width on mobile, or 70% of viewport on desktop
-  const tableScreenSize = isSmallScreen
-    ? screenWidth * 0.88
-    : Math.min(screenWidth * 0.7, screenHeight * 0.7)
+  const tableScreenSize = geo.screenSize
+  const tableScale = geo.scale
+  const tableScreenX = geo.screenX
+  const tableScreenY = geo.screenY
+  const u = geo.u
 
-  // Scale factor: maps 600-unit table space to screen pixels
-  const tableScale = tableScreenSize / TABLE_SIZE
-
-  // Where the perspective wrapper is positioned on screen
-  const tableScreenX = (screenWidth - tableScreenSize) / 2
-  const tableScreenY = isSmallScreen
-    ? screenHeight * 0.12   // 12% from top on mobile — leaves room for hand
-    : (screenHeight - tableScreenSize) / 2
+  // Pile positions, derived from the current pile card size
+  const pileW = u(geo.pileCard.width)
+  const pileH = u(geo.pileCard.height)
+  const pileGap = u(layout.s(16))
+  const pilesTotalWidth = pileW * 2 + pileGap
+  const DISCARD_X = TABLE_CENTRE - pilesTotalWidth / 2
+  const DISCARD_Y = TABLE_CENTRE - pileH / 2
+  const DRAW_X = DISCARD_X + pileW + pileGap
+  const DRAW_Y = DISCARD_Y
 
   // Layer 1 is 600×600, scaled by tableScale.
   // Transform is around center (300, 300), so to visually align top-left
@@ -810,15 +957,25 @@ export function RoundTable({
                 position: 'absolute',
                 left: TABLE_CENTRE - TABLE_RADIUS * 0.75,
                 top: TABLE_CENTRE - TABLE_RADIUS * 0.55,
-                maxWidth: TABLE_RADIUS * 0.9,
+                maxWidth: TABLE_RADIUS * 1.1,
                 zIndex: 10,
               }}
               pointerEvents="none"
             >
-              <View style={tableStyles.messageBox}>
+              <View
+                style={[
+                  tableStyles.messageBox,
+                  {
+                    borderRadius: u(8),
+                    paddingHorizontal: u(10),
+                    paddingVertical: u(6),
+                  },
+                ]}
+              >
                 <Text
                   style={[
                     tableStyles.messageText,
+                    { fontSize: u(layout.font.small), lineHeight: u(layout.font.small) * 1.3 },
                     messageColourHex ? { color: messageColourHex } : undefined,
                   ]}
                   numberOfLines={2}
@@ -839,7 +996,12 @@ export function RoundTable({
               zIndex: 5,
             }}
           >
-            <DiscardPile discard={discard} activeSuit={activeSuit} />
+            <DiscardPile
+              discard={discard}
+              activeSuit={activeSuit}
+              cardWidth={pileW}
+              cardHeight={pileH}
+            />
           </View>
 
           {/* ── Draw pile — right of centre ──────────────────────────────── */}
@@ -856,7 +1018,10 @@ export function RoundTable({
           >
             <DrawPileView
               count={displayDeckCount}
-              onPress={showPreAction && !selectedCards.length ? onDraw : undefined}
+              onPress={showPreAction && !selectedCards.length && !underSkip ? onDraw : undefined}
+              cardWidth={pileW}
+              cardHeight={pileH}
+              badgeFontSize={u(layout.font.caption)}
             />
           </View>
 
@@ -865,16 +1030,22 @@ export function RoundTable({
             <View
               style={{
                 position: 'absolute',
-                left: TABLE_CENTRE - 15,
-                top: TABLE_CENTRE - 55,
+                left: TABLE_CENTRE - u(20),
+                top: DISCARD_Y - u(34),
                 zIndex: 8,
               }}
               pointerEvents="none"
             >
-              <View style={tableStyles.suitIndicator}>
+              <View
+                style={[
+                  tableStyles.suitIndicator,
+                  { borderRadius: u(14), paddingHorizontal: u(10), paddingVertical: u(4) },
+                ]}
+              >
                 <Text
                   style={[
                     tableStyles.suitSymbol,
+                    { fontSize: u(layout.font.bodyLarge) },
                     { color: activeSuitIsRed ? THEME.cardRed : THEME.textPrimary },
                   ]}
                 >
@@ -899,8 +1070,8 @@ export function RoundTable({
                 }}
                 style={{
                   position: 'absolute',
-                  left: pos.x - 38,
-                  top: pos.y - 55,
+                  left: pos.x - seat.width / 2,
+                  top: pos.y - seat.avatarSize * 1.4,
                   zIndex: 6,
                 }}
               >
@@ -915,10 +1086,26 @@ export function RoundTable({
                   backDesignId={(player as { cardBackId?: string }).cardBackId ?? 'back_00'}
                   visibleCardCount={vCount}
                   isFlashing={flashingPlayerId === player.id}
+                  metrics={seat}
                 />
                 {chatMessages[player.id] && (
-                  <View style={tableStyles.chatBubble}>
-                    <Text style={tableStyles.chatBubbleText}>{chatMessages[player.id]}</Text>
+                  <View
+                    style={[
+                      tableStyles.chatBubble,
+                      {
+                        top: -u(34),
+                        maxWidth: u(150),
+                        borderRadius: u(10),
+                        paddingHorizontal: u(8),
+                        paddingVertical: u(5),
+                      },
+                    ]}
+                  >
+                    <Text
+                      style={[tableStyles.chatBubbleText, { fontSize: u(layout.font.caption) }]}
+                    >
+                      {chatMessages[player.id]}
+                    </Text>
                   </View>
                 )}
               </View>
@@ -930,26 +1117,44 @@ export function RoundTable({
             <View
               style={{
                 position: 'absolute',
-                left: TABLE_CENTRE - 36,
-                top: TABLE_CENTRE + SLOT_RADIUS - 28,
-                width: 72,
+                left: TABLE_CENTRE - seat.width / 2,
+                top: TABLE_CENTRE + SLOT_RADIUS * 0.92 - seat.avatarSize * 0.7,
+                width: seat.width,
                 alignItems: 'center',
                 zIndex: 6,
               }}
               pointerEvents="none"
             >
               {chatMessages[myPlayer.id] && (
-                <View style={[tableStyles.chatBubble, { top: -44 }]}>
-                  <Text style={tableStyles.chatBubbleText}>{chatMessages[myPlayer.id]}</Text>
+                <View
+                  style={[
+                    tableStyles.chatBubble,
+                    {
+                      top: -u(40),
+                      maxWidth: u(150),
+                      borderRadius: u(10),
+                      paddingHorizontal: u(8),
+                      paddingVertical: u(5),
+                    },
+                  ]}
+                >
+                  <Text style={[tableStyles.chatBubbleText, { fontSize: u(layout.font.caption) }]}>
+                    {chatMessages[myPlayer.id]}
+                  </Text>
                 </View>
               )}
               <Avatar
                 avatarId={(myPlayer as { avatarId?: string }).avatarId ?? 'avatar_01'}
-                size={32}
+                size={seat.avatarSize * 0.85}
                 colourHex={myPlayer.colourHex ?? THEME.info}
                 showRing={isMyTurn}
               />
-              <Text style={[tableStyles.youLabel, { color: myPlayer.colourHex ?? THEME.info }]}>
+              <Text
+                style={[
+                  tableStyles.youLabel,
+                  { color: myPlayer.colourHex ?? THEME.info, fontSize: seat.nameFontSize },
+                ]}
+              >
                 You
               </Text>
             </View>
@@ -972,8 +1177,8 @@ export function RoundTable({
         style={[
           tableStyles.handArea,
           {
-            height: isSmallScreen ? 140 : HAND_AREA_HEIGHT,
-            bottom: isSmallScreen ? 100 : ACTION_ZONE_HEIGHT,
+            height: geo.handAreaHeight,
+            bottom: geo.actionZoneHeight + layout.insets.bottom,
           },
         ]}
       >
@@ -985,12 +1190,32 @@ export function RoundTable({
             onCardSelect={selectionDisabled ? undefined : onCardSelect}
             isMyTurn={isMyTurn && !isDealing}
             visibleCardCount={dealtCardCounts ? (dealtCardCounts[myPlayerId] ?? 0) : undefined}
+            backDesignId={(myPlayer as { cardBackId?: string }).cardBackId}
+            faceDesignId={(myPlayer as { cardFaceId?: string }).cardFaceId}
           />
         )}
       </View>
 
       {/* ── Bottom action zone (timer + buttons) ────────────────────────────── */}
-      <View style={tableStyles.actionZone}>
+      <View
+        style={[
+          tableStyles.actionZone,
+          {
+            minHeight: geo.actionZoneHeight,
+            paddingBottom: layout.insets.bottom + layout.spacing.md,
+            paddingHorizontal: layout.gutter,
+          },
+        ]}
+      >
+        <View
+          style={{
+            width: '100%',
+            // Keep the controls a comfortable thumb-width on a tablet rather
+            // than stretching one button across the whole screen
+            maxWidth: layout.isTablet ? 620 : undefined,
+            gap: layout.spacing.sm,
+          }}
+        >
         <TurnTimer
           timerStartedAt={timerStartedAt}
           turnDuration={turnDuration}
@@ -999,25 +1224,66 @@ export function RoundTable({
           currentPlayerName={currentPlayerName}
         />
         {showPreAction && (
-          <View style={tableStyles.actionBtnRow}>
+          <View style={[tableStyles.actionBtnRow, { gap: layout.spacing.sm }]}>
             {selectedCards.length > 0 && (
-              <TouchableOpacity style={tableStyles.playBtn} onPress={onPlay}>
-                <Text style={tableStyles.playBtnText}>
+              <TouchableOpacity
+                style={[
+                  tableStyles.playBtn,
+                  { borderRadius: layout.radius.md, minHeight: layout.touchTarget },
+                ]}
+                onPress={onPlay}
+                accessibilityRole="button"
+                accessibilityLabel={`Play ${selectedCards.length} card${selectedCards.length > 1 ? 's' : ''}`}
+              >
+                <Text style={[tableStyles.playBtnText, { fontSize: layout.font.bodyLarge }]}>
                   Play{selectedCards.length > 1 ? ` (${selectedCards.length})` : ''}
                 </Text>
               </TouchableOpacity>
             )}
-            <TouchableOpacity
-              style={[tableStyles.drawBtn, selectedCards.length > 0 && tableStyles.drawBtnNarrow]}
-              onPress={onDraw}
-              disabled={!isMyTurn}
-            >
-              <Text style={tableStyles.drawBtnText}>
-                {hasPendingPickup ? `Pick up ${pendingPickupCount}` : 'Pick up'}
-              </Text>
-            </TouchableOpacity>
+            {/* Under an 8 the only legal play is another 8, so the pick-up
+                button becomes "miss a turn" — drawing is not an option. */}
+            {underSkip ? (
+              <TouchableOpacity
+                style={[
+                  tableStyles.drawBtn,
+                  {
+                    borderRadius: layout.radius.md,
+                    minHeight: layout.touchTarget,
+                    flex: selectedCards.length > 0 ? 0.7 : 1,
+                  },
+                ]}
+                onPress={onTakeSkip}
+                disabled={!isMyTurn}
+                accessibilityRole="button"
+                accessibilityLabel="Miss a turn"
+              >
+                <Text style={[tableStyles.drawBtnText, { fontSize: layout.font.bodyLarge }]}>
+                  Miss a turn
+                </Text>
+              </TouchableOpacity>
+            ) : (
+              <TouchableOpacity
+                style={[
+                  tableStyles.drawBtn,
+                  {
+                    borderRadius: layout.radius.md,
+                    minHeight: layout.touchTarget,
+                    flex: selectedCards.length > 0 ? 0.7 : 1,
+                  },
+                ]}
+                onPress={onDraw}
+                disabled={!isMyTurn}
+                accessibilityRole="button"
+                accessibilityLabel={hasPendingPickup ? `Pick up ${pendingPickupCount} cards` : 'Pick up a card'}
+              >
+                <Text style={[tableStyles.drawBtnText, { fontSize: layout.font.bodyLarge }]}>
+                  {hasPendingPickup ? `Pick up ${pendingPickupCount}` : 'Pick up'}
+                </Text>
+              </TouchableOpacity>
+            )}
           </View>
         )}
+        </View>
       </View>
 
       {/* ── Auto-draw countdown overlay ─────────────────────────────────────── */}
@@ -1146,34 +1412,26 @@ const tableStyles = StyleSheet.create({
     fontWeight: '500',
   },
   youLabel: {
-    fontSize: 9,
+    // fontSize comes from seat metrics — this label is inside the scaled table
     fontWeight: '700',
     marginTop: 2,
   },
   messageBox: {
     backgroundColor: 'rgba(13,27,42,0.82)',
-    borderRadius: 8,
-    paddingHorizontal: 8,
-    paddingVertical: 5,
     borderWidth: 0.5,
     borderColor: 'rgba(201,168,76,0.3)',
   },
   messageText: {
     color: THEME.textPrimary,
-    fontSize: 11,
     fontWeight: '600',
     textAlign: 'center',
   },
   suitIndicator: {
     backgroundColor: 'rgba(201,168,76,0.2)',
-    borderRadius: 14,
-    paddingHorizontal: 8,
-    paddingVertical: 4,
     borderWidth: 1,
     borderColor: THEME.gold,
   },
   suitSymbol: {
-    fontSize: 18,
     fontWeight: '700',
   },
 
@@ -1183,43 +1441,34 @@ const tableStyles = StyleSheet.create({
     bottom: 0,
     left: 0,
     right: 0,
-    paddingBottom: 24,
-    paddingHorizontal: 16,
-    gap: 10,
+    justifyContent: 'flex-end',
+    alignItems: 'center',
     backgroundColor: 'transparent',
   },
   actionBtnRow: {
     flexDirection: 'row',
-    gap: 10,
   },
   drawBtn: {
     flex: 1,
     backgroundColor: 'transparent',
-    borderRadius: 12,
-    paddingVertical: 16,
     alignItems: 'center',
+    justifyContent: 'center',
     borderWidth: 1,
     borderColor: THEME.gold,
   },
-  drawBtnNarrow: {
-    flex: 0.6,
-  },
   drawBtnText: {
     color: THEME.gold,
-    fontSize: 16,
-    fontWeight: '500',
+    fontWeight: '600',
   },
   playBtn: {
     flex: 1,
     backgroundColor: THEME.gold,
-    borderRadius: 12,
-    paddingVertical: 16,
     alignItems: 'center',
+    justifyContent: 'center',
   },
   playBtnText: {
     color: THEME.appBackground,
-    fontSize: 16,
-    fontWeight: '500',
+    fontWeight: '700',
   },
 
   // Hand area — sits above action zone
@@ -1276,19 +1525,13 @@ const tableStyles = StyleSheet.create({
   },
   chatBubble: {
     position: 'absolute',
-    top: -40,
     backgroundColor: 'rgba(13, 27, 42, 0.92)',
-    borderRadius: 10,
     borderWidth: 0.5,
     borderColor: THEME.gold,
-    paddingHorizontal: 8,
-    paddingVertical: 5,
-    maxWidth: 140,
     zIndex: 20,
   },
   chatBubbleText: {
     color: THEME.textPrimary,
-    fontSize: 11,
   },
 });
 

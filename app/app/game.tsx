@@ -4,9 +4,11 @@ import {
   Text,
   TouchableOpacity,
   StyleSheet,
-  SafeAreaView,
+  Platform,
   useWindowDimensions,
 } from 'react-native';
+// The game screen is deliberately full-bleed — the table runs under the status
+// bar — so it reads insets directly instead of wrapping in a SafeAreaView.
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useRouter, useLocalSearchParams } from 'expo-router';
 import { useSocket } from '../hooks/useSocket';
@@ -26,6 +28,8 @@ import { getGamePositions } from '../utils/animations';
 import { measurePosition, centreOf } from '../utils/measurePosition';
 import { getValidPlays } from '../../engine/ai';
 import { isValidPlay } from '../../engine/validation';
+import { isUnderSkip } from '../../engine/state';
+import { useLayout, handCardMetrics, handHeight } from '../utils/responsive';
 import type { Card, GameState, Suit } from '../../engine/types';
 import { useAuth } from '../context/AuthContext';
 import { recordGameStats, checkAndGrantUnlocks } from '../lib/recordGameStats';
@@ -64,6 +68,7 @@ export default function GameScreen() {
   const isRanked = params.isRanked === 'true';
   const { width: screenWidth, height: screenHeight } = useWindowDimensions();
   const insets = useSafeAreaInsets();
+  const layout = useLayout();
 
   // ── Audio / haptics ───────────────────────────────────────────────────────
   const { playSound, isMuted, toggleMute } = useSounds();
@@ -76,6 +81,7 @@ export default function GameScreen() {
     declareSuit: socketDeclareSuit,
     declareOnCards: socketDeclareOnCards,
     endTurn: socketEndTurn,
+    takeSkip: socketTakeSkip,
     connectionState,
   } = useSocket();
   const {
@@ -101,6 +107,7 @@ export default function GameScreen() {
     startLocalGame,
     humanPlay,
     humanDraw,
+    humanTakeSkip,
     humanEndTurn,
     humanDeclareOnCards,
     humanApplyTimeout,
@@ -932,6 +939,36 @@ export default function GameScreen() {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [gameState?.currentPlayerIndex, gameState?.pendingPickup, isDealing]);
 
+  // ── Auto-resolve a skip when there is no 8 to counter with ───────────────
+  // Under a pending 8 the only legal play is another 8. If the player holds
+  // none there is no decision to make, so take the skip after a short beat
+  // rather than leaving them staring at a board they cannot act on.
+  useEffect(() => {
+    if (!gameState || !gameEventsArmedRef.current || isDealing) return;
+    if (gameState.skipsRemaining <= 0) return;
+    const current = gameState.players[gameState.currentPlayerIndex];
+    if (current?.id !== myPlayerId) return;
+    if (gameState.currentPlayerHasActed) return;
+
+    const mine = gameState.players.find((p) => p.id === myPlayerId);
+    const canCounter = mine?.hand.some((card) => isValidPlay(card, gameState)) ?? false;
+    if (canCounter) return;
+
+    const id = setTimeout(() => {
+      addToast('Skipped by an 8');
+      if (isLocalMode) humanTakeSkip();
+      else socketTakeSkip();
+    }, 1100);
+    return () => clearTimeout(id);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    gameState?.currentPlayerIndex,
+    gameState?.skipsRemaining,
+    gameState?.currentPlayerHasActed,
+    isDealing,
+    isLocalMode,
+  ]);
+
   // ── Local mode: fire humanApplyTimeout when 30s expires ──────────────────
   // NOTE: gameState?.currentPlayerHasActed and showHowToPlay are in deps so the
   // effect re-runs (and its cleanup cancels the pending timeout) the moment the
@@ -972,6 +1009,8 @@ export default function GameScreen() {
   const isMyTurn = currentPlayer?.id === myPlayerId;
   const hasPendingPickup = gameState.pendingPickup > 0;
   const hasActed = gameState.currentPlayerHasActed;
+  const myHandCount =
+    gameState.players.find((p) => p.id === myPlayerId)?.hand.length ?? 7;
 
   // Block all player interaction during deal
   const localActionDisabled = isDealing || (isLocalMode && (!isMyTurn || isAIThinking));
@@ -979,6 +1018,24 @@ export default function GameScreen() {
     isMyTurn && !isAIThinking && !hasActed && !isDealing
       ? getValidPlays(gameState)
       : [];
+
+  // Under a pending 8 the only legal play is another 8 — the player either
+  // counters or misses their go. Drawing is not an option.
+  const underSkip = isUnderSkip(gameState) && isMyTurn && !hasActed && !isDealing;
+
+  // Vertical space the hand and action zone occupy, so overlays can sit
+  // clear of them instead of guessing a fixed offset.
+  const handStackHeight =
+    handHeight(layout, handCardMetrics(layout, myHandCount).height) +
+    (layout.isLandscape ? layout.s(96) : layout.s(124)) +
+    layout.insets.bottom;
+
+  function handleTakeSkip() {
+    haptic('light');
+    clearSelection();
+    if (isLocalMode) humanTakeSkip();
+    else socketTakeSkip();
+  }
   const playerNamesMap: Record<string, string> = isLocalMode ? localPlayerNames : {};
 
   function getMessage(): string {
@@ -994,6 +1051,10 @@ export default function GameScreen() {
         return `${localPlayerNames[currentPlayer?.id ?? ''] ?? 'AI'}'s turn`;
       }
       return `${currentPlayer?.id.slice(0, 8) ?? '?'}'s turn`;
+    }
+    if (underSkip) {
+      const canCounter = validPlays.length > 0;
+      return canCounter ? 'Skipped — play an 8 to pass it on' : 'Skipped by an 8';
     }
     if (hasPendingPickup) {
       const type = gameState!.pendingPickupType === 'jack' ? 'J' : '2';
@@ -1199,31 +1260,24 @@ export default function GameScreen() {
     : (roomInfo?.turnDuration ?? 30);
 
   function handleLeaveGame() {
-    console.log('=== LEAVE GAME TRIGGERED ===');
     try {
-      console.log('Step 1 — cleaning up timers');
       closeOnCardsWindow();
       cancelAutoDraw();
 
-      console.log('Step 2 — emitting room leave', { isLocalMode, roomId, myPlayerId });
       if (!isLocalMode) {
         const { socket: s, roomId: rId, myPlayerId: pid } = useGameStore.getState();
         s?.emit('room:leave', { roomId: rId, playerId: pid });
       }
 
-      console.log('Step 3 — resetting store');
       useGameStore.getState().reset();
-
-      console.log('Step 4 — navigating home', { routerAvailable: !!router });
-      router.push('/');
-      console.log('Step 5 — navigation called');
+      router.replace('/');
     } catch (err) {
-      console.error('=== LEAVE GAME ERROR ===', err);
-      // Web fallback
-      if (typeof window !== 'undefined') {
+      console.error('[game] leave failed:', err);
+      // Last resort so the player is never stranded on the table
+      if (Platform.OS === 'web' && typeof window !== 'undefined') {
         window.location.href = '/';
       } else {
-        router.push('/');
+        router.replace('/');
       }
     }
   }
@@ -1239,8 +1293,9 @@ export default function GameScreen() {
       ]);
       setTimeout(() => setFloatingReactions((prev) => prev.filter((r) => r.id !== id)), 2500);
     } else {
-      const { socket: s, roomId: rId } = useGameStore.getState();
-      s?.emit('game:reaction', { roomId: rId, playerId: myPlayerId, reactionId });
+      // Room and sender are resolved server-side from the socket
+      const { socket: s } = useGameStore.getState();
+      s?.emit('game:reaction', { reactionId });
     }
   }
   const showPreAction =
@@ -1267,7 +1322,7 @@ export default function GameScreen() {
     : (currentPlayer?.id?.slice(0, 8) ?? '');
 
   return (
-    <SafeAreaView style={[styles.safe, { paddingBottom: insets.bottom }]}>
+    <View style={styles.safe}>
       <Toast
         messages={toasts}
         onExpire={(id) => setToasts((prev) => prev.filter((t) => t.id !== id))}
@@ -1277,7 +1332,20 @@ export default function GameScreen() {
       <LastMoveBanner entry={lastMove} />
 
       {/* ── Menu button — hamburger top-left ─────────────────────────────── */}
-      <TouchableOpacity style={styles.menuBtn} onPress={() => setShowMenu(true)}>
+      <TouchableOpacity
+        style={[
+          styles.menuBtn,
+          {
+            top: insets.top + layout.spacing.sm,
+            left: Math.max(layout.gutter, insets.left + layout.spacing.sm),
+            minWidth: layout.touchTarget,
+            minHeight: layout.touchTarget,
+          },
+        ]}
+        onPress={() => setShowMenu(true)}
+        accessibilityRole="button"
+        accessibilityLabel="Open game menu"
+      >
         <View style={styles.menuLine} />
         <View style={styles.menuLine} />
         <View style={styles.menuLine} />
@@ -1285,8 +1353,21 @@ export default function GameScreen() {
 
       {/* Skip deal button — only visible while dealing */}
       {isDealing && (
-        <TouchableOpacity style={styles.skipBtn} onPress={handleSkipDeal}>
-          <Text style={styles.skipBtnText}>Skip</Text>
+        <TouchableOpacity
+          style={[
+            styles.skipBtn,
+            {
+              top: insets.top + layout.spacing.sm,
+              right: Math.max(layout.gutter, insets.right + layout.spacing.sm),
+              minHeight: layout.touchTarget,
+              justifyContent: 'center',
+            },
+          ]}
+          onPress={handleSkipDeal}
+          accessibilityRole="button"
+          accessibilityLabel="Skip the deal animation"
+        >
+          <Text style={[styles.skipBtnText, { fontSize: layout.font.small }]}>Skip</Text>
         </TouchableOpacity>
       )}
 
@@ -1331,6 +1412,8 @@ export default function GameScreen() {
         onReact={handleReact}
         chatMessages={chatMessages}
         onSendChat={isLocalMode ? undefined : handleSendChat}
+        underSkip={underSkip}
+        onTakeSkip={handleTakeSkip}
       />
 
       <AnimationOverlay ref={overlayRef} />
@@ -1350,8 +1433,17 @@ export default function GameScreen() {
 
       {/* ── Consecutive draw warning ── */}
       {consecutiveDrawCount >= 3 && (
-        <View style={{ position: 'absolute', bottom: 270, alignSelf: 'center', zIndex: 49 }}>
-          <Text style={{ color: THEME.warning, fontSize: 12, textAlign: 'center', letterSpacing: 0.5 }}>
+        <View
+          style={{
+            position: 'absolute',
+            bottom: handStackHeight + layout.spacing.xl,
+            left: layout.gutter,
+            right: layout.gutter,
+            alignItems: 'center',
+            zIndex: 49,
+          }}
+        >
+          <Text style={{ color: THEME.warning, fontSize: layout.font.caption, textAlign: 'center', letterSpacing: 0.5 }}>
             {5 - consecutiveDrawCount} more draw{5 - consecutiveDrawCount !== 1 ? 's' : ''} until you miss a turn
           </Text>
         </View>
@@ -1361,25 +1453,26 @@ export default function GameScreen() {
       {showOnCardsWindow && (
         <View style={{
           position: 'absolute',
-          bottom: 220,
+          bottom: handStackHeight - layout.spacing.sm,
           alignSelf: 'center',
           backgroundColor: 'rgba(13, 27, 42, 0.92)',
-          borderRadius: 12,
+          borderRadius: layout.radius.md,
           borderWidth: 1,
           borderColor: THEME.gold,
-          paddingHorizontal: 16,
-          paddingVertical: 10,
+          paddingHorizontal: layout.spacing.lg,
+          paddingVertical: layout.spacing.md,
           flexDirection: 'row',
           alignItems: 'center',
-          gap: 12,
+          gap: layout.spacing.md,
+          minHeight: layout.touchTarget,
           zIndex: 50,
         }}>
           {/* Countdown number */}
           <Text style={{
             color: THEME.gold,
-            fontSize: 13,
-            fontWeight: '500',
-            minWidth: 16,
+            fontSize: layout.font.small,
+            fontWeight: '600',
+            minWidth: layout.s(18),
             textAlign: 'center',
           }}>
             {onCardsCountdown}s
@@ -1387,19 +1480,24 @@ export default function GameScreen() {
 
           {/* Divider */}
           <View style={{
-            width: 0.5,
-            height: 20,
+            width: StyleSheet.hairlineWidth,
+            height: layout.s(22),
             backgroundColor: THEME.gold,
             opacity: 0.4,
           }} />
 
           {/* Button or confirmed state */}
           {!onCardsActive ? (
-            <TouchableOpacity onPress={handleDeclareOnCards}>
+            <TouchableOpacity
+              onPress={handleDeclareOnCards}
+              accessibilityRole="button"
+              accessibilityLabel="Declare I'm on cards"
+              hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+            >
               <Text style={{
                 color: THEME.gold,
-                fontSize: 13,
-                fontWeight: '500',
+                fontSize: layout.font.small,
+                fontWeight: '600',
               }}>
                 I'm on cards!
               </Text>
@@ -1407,8 +1505,8 @@ export default function GameScreen() {
           ) : (
             <Text style={{
               color: THEME.success,
-              fontSize: 13,
-              fontWeight: '500',
+              fontSize: layout.font.small,
+              fontWeight: '600',
             }}>
               Declared!
             </Text>
@@ -1542,7 +1640,7 @@ export default function GameScreen() {
           </View>
         </View>
       )}
-    </SafeAreaView>
+    </View>
   );
 }
 
@@ -1566,11 +1664,11 @@ const styles = StyleSheet.create({
   // ── Menu hamburger button ─────────────────────────────────────────────────
   menuBtn: {
     position: 'absolute',
-    top: 52,
-    left: 14,
     zIndex: 50,
     gap: 4,
-    padding: 8,
+    padding: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
     borderRadius: 8,
     backgroundColor: 'rgba(13,27,42,0.7)',
     borderWidth: 1,
@@ -1585,10 +1683,8 @@ const styles = StyleSheet.create({
   // ── Skip deal button ──────────────────────────────────────────────────────
   skipBtn: {
     position: 'absolute',
-    top: 52,
-    right: 14,
     zIndex: 50,
-    paddingHorizontal: 14,
+    paddingHorizontal: 16,
     paddingVertical: 7,
     borderRadius: 12,
     backgroundColor: 'rgba(13,27,42,0.7)',

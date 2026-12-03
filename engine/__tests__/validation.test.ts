@@ -26,6 +26,7 @@ function makeState(overrides: Partial<GameState> = {}): GameState {
     currentPlayerHasActed: false,
     placements: [],
     consecutiveDraws: {},
+    missNextTurn: [],
     ...overrides,
   };
 }
@@ -444,5 +445,34 @@ describe('isValidCombo — direction changes freely after suit change', () => {
       [c('7', 'hearts'), c('6', 'hearts'), c('6', 'clubs'), c('7', 'clubs')],
       state
     )).toBe(true);
+  });
+});
+
+// ─── isValidCombo — King/Ace wrap ─────────────────────────────────────────────
+// The rank run wraps between King and Ace, so a same-suit K and A count as
+// adjacent in both directions (GAME_RULES "Combos" — King/Ace wrap).
+
+describe('isValidCombo — King/Ace wrap', () => {
+  it('Q♠ → K♠ → A♠ — ascending through the wrap, valid', () => {
+    const state = makeState({ discard: [c('J', 'spades')] });
+    expect(isValidCombo(
+      [c('Q', 'spades'), c('K', 'spades'), c('A', 'spades')],
+      state
+    )).toBe(true);
+  });
+
+  it('A♥ → K♥ — descending through the wrap, valid', () => {
+    const state = makeState({ discard: [c('A', 'clubs')] });
+    expect(isValidCombo([c('A', 'hearts'), c('K', 'hearts')], state)).toBe(true);
+  });
+
+  it('the wrap needs a matching suit — A♥ → K♠ is invalid', () => {
+    const state = makeState({ discard: [c('A', 'clubs')] });
+    expect(isValidCombo([c('A', 'hearts'), c('K', 'spades')], state)).toBe(false);
+  });
+
+  it('the wrap does not make K and 2 adjacent', () => {
+    const state = makeState({ discard: [c('Q', 'spades')] });
+    expect(isValidCombo([c('K', 'spades'), c('2', 'spades')], state)).toBe(false);
   });
 });

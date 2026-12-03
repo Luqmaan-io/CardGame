@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { View, Text, TouchableOpacity } from 'react-native';
 import { useRouter } from 'expo-router';
 import { supabase } from '../lib/supabase';
+import { firstRelated } from '../lib/supabaseRelations';
 import Avatar from './Avatar';
 import { THEME } from '../utils/theme';
 import { SERVER_URL } from '../config';
@@ -35,7 +36,7 @@ function SectionHeader({ title }: { title: string }) {
       <View style={{ width: 16, height: 0.5, backgroundColor: THEME.gold }} />
       <Text style={{
         color: THEME.gold,
-        fontSize: 10,
+        fontSize: 12,
         letterSpacing: 2,
         textTransform: 'uppercase',
       }}>
@@ -97,14 +98,14 @@ export default function HomeActivity({ userId, isGuest }: HomeActivityProps) {
 
       if (!stats) return;
 
-      const activity: ActivityItem[] = stats.map((s: {
-        id: string;
-        games_won: number;
-        current_streak: number;
-        updated_at: string;
-        profiles: { username: string; avatar_id: string; colour_hex: string } | null;
-      }) => {
-        const profile = s.profiles;
+      const activity: ActivityItem[] = stats.map((s) => {
+        // Supabase types an embedded relation as an array even when the
+        // foreign key makes it to-one, so accept either shape.
+        const profile = firstRelated<{
+          username: string;
+          avatar_id: string;
+          colour_hex: string;
+        }>(s.profiles);
         const hoursAgo = Math.floor((Date.now() - new Date(s.updated_at).getTime()) / 3600000);
         const timeAgo = hoursAgo < 1 ? 'just now' : hoursAgo < 24 ? `${hoursAgo}h ago` : `${Math.floor(hoursAgo / 24)}d ago`;
 
@@ -237,11 +238,11 @@ export default function HomeActivity({ userId, isGuest }: HomeActivityProps) {
                 <Text style={{ color: item.colourHex, fontSize: 13, fontWeight: '500' }}>
                   {item.username}
                 </Text>
-                <Text style={{ color: THEME.textMuted, fontSize: 11 }}>
+                <Text style={{ color: THEME.textMuted, fontSize: 12 }}>
                   {item.detail}
                 </Text>
               </View>
-              <Text style={{ color: THEME.textMuted, fontSize: 11 }}>
+              <Text style={{ color: THEME.textMuted, fontSize: 12 }}>
                 {item.timeAgo}
               </Text>
             </View>
@@ -306,7 +307,7 @@ export default function HomeActivity({ userId, isGuest }: HomeActivityProps) {
         >
           <Text style={{
             color: THEME.gold,
-            fontSize: 11,
+            fontSize: 12,
             letterSpacing: 1,
             textTransform: 'uppercase',
           }}>

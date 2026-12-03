@@ -5,13 +5,15 @@ import {
   TextInput,
   TouchableOpacity,
   StyleSheet,
-  SafeAreaView,
   ScrollView,
   FlatList,
   Platform,
   Share,
   ActivityIndicator,
-} from 'react-native'
+} from 'react-native';
+// safe-area-context, not react-native: the latter's SafeAreaView is an
+// iOS-only no-op, so Android and web would render under the status bar.
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router'
 import { useAuth } from '../context/AuthContext'
 import Avatar from '../components/Avatar'
@@ -316,8 +318,9 @@ const styles = StyleSheet.create({
   tabPillText: { fontSize: 13, fontWeight: '600', color: THEME.textMuted },
   tabPillTextActive: { color: THEME.gold },
   tabBadge: { backgroundColor: THEME.danger, borderRadius: 8, paddingHorizontal: 5, paddingVertical: 1, minWidth: 16, alignItems: 'center' },
-  tabBadgeText: { color: '#ffffff', fontSize: 10, fontWeight: '700' },
-  scroll: { paddingHorizontal: 16, paddingBottom: 40 },
+  tabBadgeText: { color: '#ffffff', fontSize: 12, fontWeight: '700' },
+  // Tablets: keep content to a readable measure rather than stretching it.
+  scroll: { paddingHorizontal: 16, paddingBottom: 40, maxWidth: 600, alignSelf: 'center', width: '100%' },
   addRow: { flexDirection: 'row', gap: 10, marginBottom: 8 },
   codeInput: { flex: 1, backgroundColor: THEME.cardBackground, borderRadius: 10, paddingHorizontal: 16, paddingVertical: 13, fontSize: 16, color: THEME.textPrimary, borderWidth: 1, borderColor: 'rgba(201,168,76,0.2)', letterSpacing: 2, fontWeight: '600' },
   sendBtn: { backgroundColor: THEME.gold, borderRadius: 10, paddingHorizontal: 18, alignItems: 'center', justifyContent: 'center' },
@@ -325,11 +328,11 @@ const styles = StyleSheet.create({
   sendBtnText: { color: THEME.appBackground, fontWeight: '800', fontSize: 14 },
   addStatusText: { fontSize: 13, fontWeight: '600', color: THEME.success, marginBottom: 12, paddingHorizontal: 2 },
   addStatusError: { color: THEME.danger },
-  sectionLabel: { fontSize: 11, fontWeight: '600', color: THEME.textMuted, textTransform: 'uppercase', letterSpacing: 1, marginBottom: 10, marginTop: 4 },
+  sectionLabel: { fontSize: 12, fontWeight: '600', color: THEME.textMuted, textTransform: 'uppercase', letterSpacing: 1, marginBottom: 10, marginTop: 4 },
   friendRow: { flexDirection: 'row', alignItems: 'center', backgroundColor: THEME.cardBackground, borderRadius: 12, padding: 12, marginBottom: 8, gap: 12, borderWidth: 1, borderColor: 'rgba(201,168,76,0.15)' },
   friendInfo: { flex: 1, gap: 2 },
   friendName: { fontSize: 15, fontWeight: '700' },
-  friendCode: { fontSize: 11, color: THEME.textMuted, letterSpacing: 1.5, fontWeight: '500' },
+  friendCode: { fontSize: 12, color: THEME.textMuted, letterSpacing: 1.5, fontWeight: '500' },
   removeBtn: { paddingHorizontal: 10, paddingVertical: 6, borderRadius: 8, borderWidth: 1, borderColor: 'rgba(201,168,76,0.2)' },
   removeBtnText: { color: THEME.textMuted, fontSize: 12, fontWeight: '600' },
   requestBtns: { flexDirection: 'row', gap: 6 },

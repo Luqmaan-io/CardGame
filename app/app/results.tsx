@@ -5,10 +5,12 @@ import {
   TouchableOpacity,
   StyleSheet,
   FlatList,
-  SafeAreaView,
   Animated,
   useWindowDimensions,
 } from 'react-native';
+// safe-area-context, not react-native: the latter's SafeAreaView is an
+// iOS-only no-op, so Android and web would render under the status bar.
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter, useLocalSearchParams } from 'expo-router';
 import { useSocket } from '../hooks/useSocket';
 import { useGameStore } from '../store/gameStore';
@@ -281,6 +283,10 @@ const styles = StyleSheet.create({
     paddingHorizontal: 24,
     paddingTop: 40,
     gap: 16,
+    // Tablets: keep the placements list to a readable measure and centre it
+    maxWidth: 600,
+    alignSelf: 'center',
+    width: '100%',
   },
   centred: {
     flex: 1,
@@ -349,7 +355,7 @@ const styles = StyleSheet.create({
   },
   scoreText: {
     color: THEME.gold,
-    fontSize: 11,
+    fontSize: 12,
     fontWeight: '700',
   },
   crown: {
@@ -398,7 +404,7 @@ const styles = StyleSheet.create({
   },
   unlockBannerCta: {
     color: THEME.gold,
-    fontSize: 11,
+    fontSize: 12,
     letterSpacing: 1,
     textTransform: 'uppercase',
     marginTop: 2,

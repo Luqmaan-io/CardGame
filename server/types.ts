@@ -23,3 +23,15 @@ export interface Room {
   turnDuration: number;  // seconds; 0 = no limit
   isRanked?: boolean;
 }
+
+/** One player waiting in the Quick Play queue. Persisted as JSON in Redis. */
+export interface QueueEntry {
+  socketId: string;
+  playerId: string;
+  playerName: string;
+  avatarId: string;
+  colourHex: string;
+  cardBackId: string;
+  cardFaceId: string;
+  joinedAt: number;
+}

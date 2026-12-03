@@ -14,28 +14,29 @@ import {
   setSocketRoom,
   removeSocketRoom,
 } from './roomManager';
-import { Room } from './types';
+import { Room, QueueEntry } from './types';
+import {
+  enqueuePlayer,
+  removePlayer,
+  listQueue,
+  getQueueLength,
+  getDeadline,
+  armDeadline,
+  claimBatch,
+  resolveDeadline,
+} from './lib/queueStore';
 
 // ─── Matchmaking queue ────────────────────────────────────────────────────────
-// TODO: move to Redis pub/sub for multi-dyno support
-
-type QueueEntry = {
-  socketId: string;
-  playerId: string;
-  playerName: string;
-  avatarId: string;
-  colourHex: string;
-  cardBackId: string;
-  cardFaceId: string;
-  joinedAt: number;
-};
-
-const matchmakingQueue: QueueEntry[] = [];
-let matchmakingTimer: NodeJS.Timeout | null = null;
+// Queue state lives in Redis (see server/lib/queueStore.ts), not in process
+// memory, so every dyno sees the same queue and the same wait window. Two
+// players who hit Quick Play at the same moment are matched with each other
+// whichever processes they happen to be connected to.
 
 const QUEUE_WAIT_MS = 60000;
 const TARGET_PLAYERS = 4;
 const MIN_PLAYERS = 2;
+/** How often each process checks the shared wait window. */
+const QUEUE_SWEEP_MS = 1000;
 
 // ─── Server-side turn timer ───────────────────────────────────────────────────
 
@@ -153,25 +154,109 @@ function getPlayerName(playerId: string, room: Room): string {
 
 // ─── Matchmaking helpers ──────────────────────────────────────────────────────
 
-function broadcastQueueUpdate(io: Server): void {
-  matchmakingQueue.forEach((entry, index) => {
+async function broadcastQueueUpdate(io: Server): Promise<void> {
+  const [queue, deadline] = await Promise.all([listQueue(), getDeadline()]);
+  const now = Date.now();
+  // Everyone in the queue shares one wait window, so everyone counts down to
+  // the same deadline. io.to(socketId) reaches the socket through the Socket.io
+  // Redis adapter wherever it is connected.
+  const estimatedWait = Math.max(0, (deadline ?? now + QUEUE_WAIT_MS) - now);
+
+  queue.forEach((entry, index) => {
     io.to(entry.socketId).emit('queue:update', {
-      playersInQueue: matchmakingQueue.length,
+      playersInQueue: queue.length,
       position: index + 1,
-      estimatedWait: Math.max(0, QUEUE_WAIT_MS - (Date.now() - entry.joinedAt)),
+      estimatedWait,
     });
   });
 }
 
-async function startMatchmakingGame(io: Server): Promise<void> {
-  if (matchmakingTimer) {
-    clearTimeout(matchmakingTimer);
-    matchmakingTimer = null;
+/**
+ * Make sure a wait window is open for whoever is still queued.
+ *
+ * Called after a game starts so that leftover players get a fresh full
+ * QUEUE_WAIT_MS rather than being dropped into an instant undersized game, or
+ * left queued with no window pending at all. `force` reopens a window that has
+ * already closed; without it an open window is left where it is.
+ */
+async function armMatchmakingTimer(io: Server, force = false): Promise<void> {
+  if ((await getQueueLength()) === 0) return;
+  await armDeadline(QUEUE_WAIT_MS, force);
+  await broadcastQueueUpdate(io);
+}
+
+/**
+ * Start a game if a full table is queued right now.
+ *
+ * The claim is a single atomic Redis pop, so when two processes try at once
+ * only one gets the players — they cannot both splice the same people into
+ * different rooms. Returns whether a game was started.
+ */
+async function tryStartFullGame(io: Server): Promise<boolean> {
+  const players = await claimBatch(TARGET_PLAYERS, TARGET_PLAYERS);
+  if (players.length === 0) return false;
+  await startMatchmakingGame(io, players);
+  return true;
+}
+
+/**
+ * One sweep of the shared wait window. Every process runs this on its own
+ * interval; resolveDeadline() hands a closed window to exactly one of them, so
+ * a window is never acted on twice.
+ */
+async function sweepMatchmaking(io: Server): Promise<void> {
+  try {
+    const result = await resolveDeadline(TARGET_PLAYERS, MIN_PLAYERS, QUEUE_WAIT_MS);
+
+    if (result.action === 'start') {
+      // Window closed with at least MIN_PLAYERS — remaining slots fill with AI.
+      await startMatchmakingGame(io, result.entries);
+      return;
+    }
+
+    if (result.action === 'abandon') {
+      // Window closed short-handed.
+      for (const entry of result.entries) {
+        io.to(entry.socketId).emit('queue:failed', {
+          reason: 'Not enough players found. Try again or play vs AI.',
+        });
+      }
+    }
+  } catch (err) {
+    console.error('[matchmaking] sweep failed:', err);
   }
+}
 
-  const players = matchmakingQueue.splice(0, TARGET_PLAYERS);
+let sweepTimer: NodeJS.Timeout | null = null;
 
-  const roomId = `ranked_${Date.now()}`;
+/**
+ * Begin this process's matchmaking sweep. Replaces the single in-process
+ * setTimeout, which only ever saw its own dyno's queue. Safe to call once per
+ * process; call it after Redis is connected.
+ */
+export function startMatchmakingSweeper(io: Server): void {
+  if (sweepTimer) return;
+  sweepTimer = setInterval(() => {
+    void sweepMatchmaking(io);
+  }, QUEUE_SWEEP_MS);
+  sweepTimer.unref();
+}
+
+export function stopMatchmakingSweeper(): void {
+  if (sweepTimer) {
+    clearInterval(sweepTimer);
+    sweepTimer = null;
+  }
+}
+
+/** Set up and start a ranked room for players already claimed off the queue. */
+async function startMatchmakingGame(io: Server, players: QueueEntry[]): Promise<void> {
+  if (players.length === 0) return;
+
+  // The random suffix matters now that games start on more than one process:
+  // a bare timestamp can collide when two dynos start a game in the same ms,
+  // and a collision would put two games behind one room key.
+  const roomId = `ranked_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
   const room: Room = {
     id: roomId,
     players: players.map((p) => ({
@@ -210,11 +295,11 @@ async function startMatchmakingGame(io: Server): Promise<void> {
   await updateRoom(room);
 
   for (const p of players) {
-    const playerSocket = io.sockets.sockets.get(p.socketId);
-    if (playerSocket) {
-      playerSocket.join(roomId);
-      await setSocketRoom(p.socketId, roomId);
-    }
+    // socketsJoin() reaches the socket through the Redis adapter wherever it is
+    // connected; io.sockets.sockets.get() only ever finds local sockets, so a
+    // matched player on another dyno never joined the room or saw the game.
+    io.in(p.socketId).socketsJoin(roomId);
+    await setSocketRoom(p.socketId, roomId);
   }
 
   const state = initGameState(room);
@@ -241,8 +326,13 @@ async function startMatchmakingGame(io: Server): Promise<void> {
     handleRankedAITurn(roomId, io);
   }, 3000);
 
-  if (matchmakingQueue.length >= MIN_PLAYERS) {
-    startMatchmakingGame(io);
+  // Players still queued now that this table has filled up. Another full table
+  // can start at once; anything short of that gets a fresh wait window instead
+  // of an instant undersized game with no window pending — per GAME_RULES.md,
+  // Quick Play waits up to 60 seconds for up to 4 players before filling the
+  // remaining slots with AI.
+  if (!(await tryStartFullGame(io))) {
+    await armMatchmakingTimer(io, true);
   }
 }
 
@@ -656,67 +746,55 @@ export function registerGameHandlers(io: Server, socket: Socket): void {
   });
 
   // queue:join — { playerId, playerName, avatarId, colourHex, cardBackId?, cardFaceId? }
-  socket.on('queue:join', ({ playerId, playerName, avatarId, colourHex, cardBackId, cardFaceId }: {
+  socket.on('queue:join', async ({ playerId, playerName, avatarId, colourHex, cardBackId, cardFaceId }: {
     playerId: string; playerName: string; avatarId: string; colourHex: string; cardBackId?: string; cardFaceId?: string;
   }) => {
-    if (matchmakingQueue.find((e) => e.socketId === socket.id)) return;
+    try {
+      const entry: QueueEntry = {
+        socketId: socket.id,
+        playerId,
+        playerName,
+        avatarId,
+        colourHex,
+        cardBackId: cardBackId ?? 'back_00',
+        cardFaceId: cardFaceId ?? 'face_00',
+        joinedAt: Date.now(),
+      };
 
-    matchmakingQueue.push({
-      socketId: socket.id,
-      playerId,
-      playerName,
-      avatarId,
-      colourHex,
-      cardBackId: cardBackId ?? 'back_00',
-      cardFaceId: cardFaceId ?? 'face_00',
-      joinedAt: Date.now(),
-    });
+      // Enqueueing also arms the shared wait window if the queue was empty.
+      const { added, position } = await enqueuePlayer(entry, QUEUE_WAIT_MS);
+      if (!added) return;  // already queued
 
-    socket.emit('queue:joined', {
-      position: matchmakingQueue.length,
-      waitTime: QUEUE_WAIT_MS,
-    });
+      socket.emit('queue:joined', { position, waitTime: QUEUE_WAIT_MS });
+      await broadcastQueueUpdate(io);
 
-    broadcastQueueUpdate(io);
-
-    if (matchmakingQueue.length >= TARGET_PLAYERS) {
-      startMatchmakingGame(io);
-      return;
-    }
-
-    if (!matchmakingTimer) {
-      matchmakingTimer = setTimeout(() => {
-        matchmakingTimer = null;
-        if (matchmakingQueue.length >= MIN_PLAYERS) {
-          startMatchmakingGame(io);
-        } else {
-          matchmakingQueue.forEach((entry) => {
-            io.to(entry.socketId).emit('queue:failed', {
-              reason: 'Not enough players found. Try again or play vs AI.',
-            });
-          });
-          matchmakingQueue.length = 0;
-        }
-      }, QUEUE_WAIT_MS);
+      // A full table starts immediately. Otherwise the window runs out and
+      // whichever process sweeps it first fills the empty slots with AI.
+      await tryStartFullGame(io);
+    } catch (err) {
+      console.error('[queue:join] error:', err);
+      socket.emit('game:error', { message: 'Could not join the matchmaking queue' });
     }
   });
 
   // queue:leave
-  socket.on('queue:leave', () => {
-    const index = matchmakingQueue.findIndex((e) => e.socketId === socket.id);
-    if (index !== -1) {
-      matchmakingQueue.splice(index, 1);
-      broadcastQueueUpdate(io);
+  socket.on('queue:leave', async () => {
+    try {
+      const { removed } = await removePlayer(socket.id);
+      if (removed) await broadcastQueueUpdate(io);
+    } catch (err) {
+      console.error('[queue:leave] error:', err);
     }
   });
 
   // disconnect
   socket.on('disconnect', async () => {
-    // Remove from matchmaking queue if present
-    const queueIndex = matchmakingQueue.findIndex((e) => e.socketId === socket.id);
-    if (queueIndex !== -1) {
-      matchmakingQueue.splice(queueIndex, 1);
-      broadcastQueueUpdate(io);
+    // Remove from the matchmaking queue if present
+    try {
+      const { removed } = await removePlayer(socket.id);
+      if (removed) await broadcastQueueUpdate(io);
+    } catch (err) {
+      console.error('[disconnect] queue cleanup failed:', err);
     }
 
     try {

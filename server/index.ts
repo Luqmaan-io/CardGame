@@ -4,7 +4,7 @@ import { Server } from 'socket.io';
 import cors from 'cors';
 import { createAdapter } from '@socket.io/redis-adapter';
 import { connectRedis, redisClient, redisSubscriber } from './lib/redis';
-import { registerGameHandlers } from './gameServer';
+import { registerGameHandlers, startMatchmakingSweeper } from './gameServer';
 
 const PORT = process.env.PORT || 3001;
 
@@ -50,6 +50,11 @@ async function startServer(): Promise<void> {
     console.error('[Redis] connection failed — running without Redis adapter:', err);
     // Server continues in single-dyno mode without the Redis adapter
   }
+
+  // Every process sweeps the shared Quick Play wait window. The queue and the
+  // window live in Redis, and the sweep hands each closed window to exactly one
+  // process, so running this everywhere cannot start a game twice.
+  startMatchmakingSweeper(io);
 
   app.get('/online-count', (_req, res) => {
     res.json({ count: io.engine.clientsCount });

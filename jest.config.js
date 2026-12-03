@@ -2,7 +2,7 @@
 module.exports = {
   preset: 'ts-jest',
   testEnvironment: 'node',
-  roots: ['<rootDir>/engine/__tests__'],
+  roots: ['<rootDir>/engine/__tests__', '<rootDir>/server/__tests__'],
   testMatch: ['**/*.test.ts'],
   moduleNameMapper: {
     '^engine/(.*)$': '<rootDir>/engine/$1',
